@@ -41,7 +41,11 @@ nome_conta = requests.get(f"{base}/act_{conta_id}", params={"fields": "name", "a
                           timeout=60).json().get("name", "SISPRO Ads")
 conta = f"{nome_conta} ({conta_id})"
 
-campos = ["campaign_id", "campaign_name", "objective", "spend", "impressions", "reach",
+inicio = {c["id"]: (c.get("start_time") or "")[:10]
+          for c in get(f"act_{conta_id}/campaigns", fields="id,start_time", limit=200,
+                       effective_status=json.dumps(["ACTIVE"]))}
+
+campos = ["campaign_id", "campaign_name", "objective", "spend", "impressions", "reach", "ctr",
           "inline_link_clicks", "cost_per_inline_link_click", "actions"]
 filtro = json.dumps([{"field": "campaign.effective_status", "operator": "IN", "value": ["ACTIVE"]}])
 try:
@@ -72,6 +76,8 @@ for c in ins:
             res, tipo = float(c.get("inline_link_clicks") or 0), "Cliques no link"
     rows.append({"id": c.get("campaign_id"), "campanha": c.get("campaign_name"),
                  "objetivo": OBJ.get(c.get("objective"), c.get("objective") or "—"),
+                 "inicio": inicio.get(c.get("campaign_id")) or None,
+                 "ctr": r2(c.get("ctr")) if c.get("ctr") else None,
                  "investimento": inv, "impressoes": int(c.get("impressions") or 0),
                  "alcance": int(c.get("reach") or 0), "cliques_link": int(c.get("inline_link_clicks") or 0),
                  "cpc": r2(c.get("cost_per_inline_link_click")) if c.get("cost_per_inline_link_click") else None,

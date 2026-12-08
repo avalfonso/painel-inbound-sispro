@@ -2,14 +2,16 @@
 """Gera o Painel de Inbound SISPRO como HTML estático (depois criptografado pelo StatiCrypt).
 
 Uso: python3 gerar_painel.py <pasta_com_jsons> <saida.html>
-Arquivos (qualquer um pode faltar: a seção correspondente avisa que ficou sem dados):
+Arquivos (qualquer um pode faltar: o bloco correspondente avisa que está sem dados):
   google_campanhas.json, google_mes.json, meta_campanhas.json, meta_mes.json, rd_conversoes.json
+Layout pensado para uma TV/monitor (tela cheia, sem rolagem) e que vira coluna única no celular.
 """
-import json, sys, os, html, math, datetime
+import json, sys, os, html, datetime, calendar
 from zoneinfo import ZoneInfo
 
 src, out = sys.argv[1], sys.argv[2]
-E = html.escape
+AQUI = os.path.dirname(os.path.abspath(__file__))
+E = lambda s: html.escape(str(s if s is not None else ""))
 
 
 def L(n):
@@ -23,10 +25,10 @@ def L(n):
 gc, gm, mc, mm, rd = (L("google_campanhas.json"), L("google_mes.json"), L("meta_campanhas.json"),
                       L("meta_mes.json"), L("rd_conversoes.json"))
 rows = lambda d: (d or {}).get("rows") or []
-metav = lambda d, k, dflt="": next((m["value"] for m in (d or {}).get("meta", []) if m["label"] == k), dflt)
+metav = lambda d, k: next((m["value"] for m in (d or {}).get("meta", []) if m["label"] == k), None)
 now = datetime.datetime.now(ZoneInfo("America/Sao_Paulo"))
-MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
-         "outubro", "novembro", "dezembro"]
+with open(os.path.join(AQUI, "logo.b64")) as f:
+    LOGO = f.read().strip()
 
 
 def num(v, dec=0):
@@ -39,129 +41,189 @@ def brl(v, dec=2):
     return "—" if v is None else "R$ " + num(v, dec)
 
 
+def brl_auto(v):  # sem centavos a partir de R$ 100, como no painel original
+    return "—" if v is None else brl(v, 0 if v >= 100 else 2)
+
+
 def pct(v):
     return "—" if v is None else num(v, 2) + "%"
 
 
-# ---------- agregados do mês ----------
-mes_ref = now.strftime("%Y-%m")
-gmr = [r for r in rows(gm) if r["dia"].startswith(mes_ref)]
-mmr = [r for r in rows(mm) if r["dia"].startswith(mes_ref)]
-days = sorted({r["dia"] for r in gmr} | {r["dia"] for r in mmr})
-gd = {r["dia"]: r for r in gmr}
-md = {r["dia"]: r for r in mmr}
-g_inv = sum(r["investimento"] for r in gmr); m_inv = sum(r["investimento"] for r in mmr)
-g_conv = sum(r["conversoes"] for r in gmr); m_leads = sum((r.get("leads") or 0) for r in mmr)
-g_cli = sum(r["cliques"] for r in gmr); m_cli = sum(r["cliques_link"] for r in mmr)
-tot_inv = g_inv + m_inv; tot_leads = g_conv + m_leads
-cpl = tot_inv / tot_leads if tot_leads else None
-rd_conv = sum(r["conversoes"] for r in rows(rd)); rd_vis = sum(r["visitas"] for r in rows(rd))
-mes_nome = f"{MESES[now.month - 1]} de {now.year}"
+def dia_br(s):
+    return f"{s[8:10]}/{s[5:7]}/{s[0:4]}" if s else ""
 
 
-# ---------- gráfico de barras empilhadas (SVG) ----------
-def stacked(series_a, series_b, fmt, title_id):
-    W, H, pl, pr, pt, pb = 760, 240, 56, 12, 14, 30
-    n = max(len(days), 1)
-    tot = [a + b for a, b in zip(series_a, series_b)] or [0]
-    mx = max(tot) or 1
-    mag = 10 ** math.floor(math.log10(mx)); step = mag
-    for m in (1, 2, 5, 10):
-        if mx / (m * mag) <= 4:
-            step = m * mag; break
-    top = step * math.ceil(mx / step)
-    ih = H - pt - pb; iw = W - pl - pr; bw = iw / n
-    y = lambda v: pt + ih - v / top * ih
-    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-labelledby="{title_id}" preserveAspectRatio="xMidYMid meet">']
-    t = 0
-    while t <= top + 1e-9:
-        yy = y(t)
-        s.append(f'<line x1="{pl}" x2="{W-pr}" y1="{yy:.1f}" y2="{yy:.1f}" class="grid"/>')
-        s.append(f'<text x="{pl-8}" y="{yy+4:.1f}" text-anchor="end" class="ax">{fmt(t)}</text>')
-        t += step
-    for i, d in enumerate(days):
-        x = pl + i * bw + bw * 0.18; w = bw * 0.64
-        a, b = series_a[i], series_b[i]
-        ya = y(a); yb = y(a + b)
-        lbl = f"{d[8:10]}/{d[5:7]} · Google {fmt(a)} · Meta {fmt(b)}"
-        s.append(f'<g><title>{E(lbl)}</title>')
-        if a > 0: s.append(f'<rect x="{x:.1f}" y="{ya:.1f}" width="{w:.1f}" height="{(y(0)-ya):.1f}" class="bg"/>')
-        if b > 0: s.append(f'<rect x="{x:.1f}" y="{yb:.1f}" width="{w:.1f}" height="{(ya-yb):.1f}" class="bm"/>')
-        s.append('</g>')
-        if n <= 16 or i % 2 == 0 or i == n - 1:
-            s.append(f'<text x="{x + w/2:.1f}" y="{H-10}" text-anchor="middle" class="ax">{d[8:10]}</text>')
-    s.append('</svg>')
-    return "".join(s)
+# ---------- totais do mês ----------
+mes = now.strftime("%Y-%m")
+dias_mes = [f"{mes}-{d:02d}" for d in range(1, now.day + 1)]
+gmr = {r["dia"]: r for r in rows(gm) if r["dia"].startswith(mes)}
+mmr = {r["dia"]: r for r in rows(mm) if r["dia"].startswith(mes)}
+m_inv = sum(r["investimento"] for r in mmr.values()); m_leads = sum((r.get("leads") or 0) for r in mmr.values())
+g_inv = sum(r["investimento"] for r in gmr.values()); g_cli = sum(r["cliques"] for r in gmr.values())
+g_conv = sum(r["conversoes"] for r in gmr.values())
+rd_rows = rows(rd)
+rd_conv = sum(r["conversoes"] for r in rd_rows); rd_vis = sum(r["visitas"] for r in rd_rows)
 
 
-ga = [gd.get(d, {}).get("investimento", 0) for d in days]; ma = [md.get(d, {}).get("investimento", 0) for d in days]
-gl = [gd.get(d, {}).get("conversoes", 0) for d in days]; ml = [(md.get(d, {}).get("leads") or 0) for d in days]
-chart_inv = stacked(ga, ma, lambda v: num(v, 0), "t-inv")
-chart_lead = stacked(gl, ml, lambda v: num(v, 0), "t-lead")
+# ---------- minigráfico diário (barras) ----------
+def spark(serie, cor):
+    vals = [v or 0 for v in serie]
+    if not any(vals):
+        return ""
+    n, mx = len(vals), max(vals)
+    w = 100 / max(n, 1)
+    barras = "".join(
+        f'<rect x="{i*w + w*0.15:.2f}" y="{30 - (v/mx*28 if mx else 0):.2f}" width="{w*0.7:.2f}" '
+        f'height="{(v/mx*28 if mx else 0):.2f}" rx="0.6"/>' for i, v in enumerate(vals))
+    return f'<svg class="sp-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true" style="fill:{cor}">{barras}</svg>'
 
 
-# ---------- tabelas ----------
-def table(head, body_rows, num_cols):
-    h = "".join(f'<th class="{"n" if i in num_cols else ""}">{E(c)}</th>' for i, c in enumerate(head))
-    b = "".join("<tr>" + "".join(f'<td class="{"n" if i in num_cols else ""}">{c}</td>' for i, c in enumerate(r)) + "</tr>"
-                for r in body_rows)
-    if not body_rows:
-        b = f'<tr><td colspan="{len(head)}" class="empty">Nenhuma linha nesta atualização.</td></tr>'
-    return f'<div class="tw"><table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table></div>'
-
-
-def chip(t, cls=""):
-    return f'<span class="chip {cls}">{E(str(t))}</span>'
-
-
-def aviso(nome):
-    return f'<div class="notice">Sem dados do {E(nome)} nesta atualização: a coleta falhou. Os números desta fonte voltam na próxima atualização bem-sucedida.</div>'
-
-
-g_rows = sorted(rows(gc), key=lambda r: -r["investimento"])
-g_tab = aviso("Google Ads") if gc is None else table(
-    ["Campanha", "Tipo", "Investimento", "Impressões", "Cliques", "CTR", "CPC", "Conversões", "Custo/conv."],
-    [[E(r["campanha"]), chip(r["tipo"]), brl(r["investimento"]), num(r["impressoes"]), num(r["cliques"]), pct(r["ctr"]),
-      brl(r["cpc"]), num(r["conversoes"], 1),
-      brl(r["custo_conversao"]) if r["custo_conversao"] is not None else chip("sem conversão", "warn")]
-     for r in g_rows], {2, 3, 4, 5, 6, 7, 8})
-m_rows = sorted(rows(mc), key=lambda r: -r["investimento"])
-m_tab = aviso("Meta Ads") if mc is None else table(
-    ["Campanha", "Objetivo", "Investimento", "Impressões", "Alcance", "Cliques no link", "CPC", "Resultados", "Custo/resultado"],
-    [[E(r["campanha"]), chip(r["objetivo"]), brl(r["investimento"]), num(r["impressoes"]), num(r["alcance"]),
-      num(r["cliques_link"]), brl(r["cpc"]),
-      f'{num(r["resultados"])} <span class="sub">{E(r["tipo_resultado"] or "")}</span>', brl(r["custo_resultado"])]
-     for r in m_rows], {2, 3, 4, 5, 6, 7, 8})
-TIPO = {"LandingPage": "Landing page", "LandingPage::Popup": "Pop-up", "LandingPage::Embeddable": "Formulário",
-        "Popup": "Pop-up", "Forms": "Formulário"}
-rd_tab = aviso("RD Station") if rd is None else table(
-    ["Ativo", "Tipo", "Visitas", "Conversões", "Taxa"],
-    [[f'<code>{E(r["ativo"] or "")}</code>', chip(TIPO.get(r["tipo"], r["tipo"])), num(r["visitas"]),
-      num(r["conversoes"]), pct(r["taxa"]) if r["visitas"] else "—"] for r in rows(rd)], {2, 3, 4})
-
-p = (rd or {}).get("periodo", {})
-fmt_d = lambda s: f"{s[8:10]}/{s[5:7]}" if s else "?"
-rd_per = f'{fmt_d(p.get("start_date", ""))} a {fmt_d(p.get("end_date", ""))}'
-
-
-def sync(d):
-    v = metav(d, "Sincronizado em")
-    return f"dados de {v}" if v else "sem dados"
-
-
-def kpi(label, value, foot):
-    return f'<div class="kpi"><div class="kl">{label}</div><div class="kv">{value}</div><div class="kf">{foot}</div></div>'
+def kpi(cls, rotulo, valor, sub, sp="", vazio=False):
+    if vazio:
+        valor, sub, sp = "—", '<span class="sp-wait">aguardando dados</span>', ""
+    return (f'<div class="sp-kpi {cls}"><div class="sp-kpi-l"><i></i>{rotulo}</div>'
+            f'<div class="sp-kpi-v">{valor}</div><div class="sp-kpi-s">{sub}</div>{sp}</div>')
 
 
 kpis = "".join([
-    kpi("Investimento no mês", brl(tot_inv), f'<i class="dot g"></i>Google {brl(g_inv)} · <i class="dot m"></i>Meta {brl(m_inv)}'),
-    kpi("Leads e conversões de mídia", num(tot_leads, 0), f'<i class="dot g"></i>Google {num(g_conv,0)} · <i class="dot m"></i>Meta {num(m_leads,0)}'),
-    kpi("Custo por lead (mídia)", brl(cpl), "Investimento total ÷ conversões Google + leads Meta"),
-    kpi("Conversões no RD Station", num(rd_conv), f'{num(rd_vis)} visitas em landing pages e pop-ups'),
+    kpi("sp-k-meta", "Investimento Meta · mês", brl(m_inv), f"Conta SISPRO Ads",
+        spark([mmr.get(d, {}).get("investimento") for d in dias_mes], "var(--c-meta)"), mm is None),
+    kpi("sp-k-meta", "Leads Meta · mês", num(m_leads), f"CPL: <b>{brl(m_inv / m_leads) if m_leads else '—'}</b>",
+        spark([mmr.get(d, {}).get("leads") for d in dias_mes], "var(--c-meta)"), mm is None),
+    kpi("sp-k-google", "Investimento Google · mês", brl(g_inv), f"Cliques: <b>{num(g_cli)}</b>",
+        spark([gmr.get(d, {}).get("investimento") for d in dias_mes], "var(--c-google)"), gm is None),
+    kpi("sp-k-google", "Conversões Google · mês", num(g_conv), f"CPA: <b>{brl(g_inv / g_conv) if g_conv else '—'}</b>",
+        spark([gmr.get(d, {}).get("conversoes") for d in dias_mes], "var(--c-google)"), gm is None),
+    kpi("sp-k-rd", "Conversões RD · mês", num(rd_conv),
+        f"Visitas: <b>{num(rd_vis)}</b> · taxa <b>{pct(rd_conv / rd_vis * 100) if rd_vis else '—'}</b>", "", rd is None),
 ])
-faltando = [n for n, d in (("Google Ads", gm), ("Meta Ads", mm)) if d is None]
-alerta_kpi = (f'<div class="notice">Totais do mês sem {E(" e ".join(faltando))}: a coleta dessa fonte falhou nesta atualização.</div>'
-              if faltando else "")
+
+
+# ---------- tabelas ----------
+def faixa(v, media):
+    if media is None or v is None:
+        return ""
+    if v <= media:
+        return "sp-good"
+    if v >= media * 1.3:
+        return "sp-bad"
+    return ""
+
+
+def sem_dados(txt):
+    return f'<div class="sp-empty">{E(txt)}</div>'
+
+
+CURTO = {"Leads no site": "leads", "Leads (formulário)": "leads (form.)", "Leads": "leads",
+         "Visualizações da LP": "visitas LP", "Cliques no link": "cliques"}
+
+if mc is None:
+    meta_tab = sem_dados("Sem dados do Meta Ads nesta atualização. Eles voltam automaticamente na próxima.")
+else:
+    mr = sorted(rows(mc), key=lambda r: -(r["investimento"] or 0))
+    max_inv = max([r["investimento"] or 0 for r in mr] or [1]) or 1
+    medias = {}
+    for t in {r.get("tipo_resultado") for r in mr}:
+        grupo = [r for r in mr if r.get("tipo_resultado") == t and r.get("resultados")]
+        res = sum(r["resultados"] for r in grupo)
+        medias[t] = (sum(r["investimento"] for r in grupo) / res) if res else None
+    linhas = []
+    for r in mr:
+        sub = E(r.get("objetivo") or "") + (f" · desde {dia_br(r.get('inicio'))}" if r.get("inicio") else "")
+        tipo = CURTO.get(r.get("tipo_resultado"), r.get("tipo_resultado") or "")
+        barra = max(round((r["investimento"] or 0) / max_inv * 100), 2)
+        linhas.append(
+            f'<tr><td title="{E(r["campanha"])}">{E(r["campanha"])}<small>{sub}</small></td>'
+            f'<td data-l="Invest." class="sp-inv" style="--w:{barra}%" title="{brl(r["investimento"])}">{brl(r["investimento"], 0)}</td>'
+            f'<td data-l="Cliques">{num(r.get("cliques_link"))}</td><td data-l="CTR">{pct(r.get("ctr"))}</td>'
+            f'<td data-l="CPC">{brl(r.get("cpc"))}</td>'
+            f'<td data-l="Result.">{num(r.get("resultados"))}<small>{E(tipo)}</small></td>'
+            f'<td data-l="Custo/res." class="{faixa(r.get("custo_resultado"), medias.get(r.get("tipo_resultado")))}">{brl_auto(r.get("custo_resultado"))}</td></tr>')
+    meta_tab = ('<table class="sp-t"><colgroup><col><col style="width:14%"><col style="width:11%">'
+                '<col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:14%"></colgroup>'
+                '<thead><tr><th>Campanha</th><th>Invest.</th><th>Cliques</th><th>CTR</th><th>CPC</th>'
+                '<th>Result.</th><th>Custo/res.</th></tr></thead><tbody>'
+                + ("".join(linhas) or '<tr><td colspan="7" class="sp-none">Nenhuma campanha ativa no momento.</td></tr>')
+                + '</tbody></table>')
+
+if gc is None:
+    google_tab = sem_dados("Aguardando a sincronização do Google Ads. Os dados entram automaticamente assim que a conexão estiver configurada.")
+else:
+    gr = sorted(rows(gc), key=lambda r: -(r["investimento"] or 0))
+    max_inv = max([r["investimento"] or 0 for r in gr] or [1]) or 1
+    tconv = sum(r["conversoes"] or 0 for r in gr)
+    media = sum(r["investimento"] or 0 for r in gr) / tconv if tconv else None
+    linhas = []
+    for r in gr:
+        barra = max(round((r["investimento"] or 0) / max_inv * 100), 2)
+        linhas.append(
+            f'<tr><td title="{E(r["campanha"])}">{E(r["campanha"])}<small>{E(r.get("tipo"))} · CTR {pct(r.get("ctr"))}</small></td>'
+            f'<td data-l="Invest." class="sp-inv sp-inv-g" style="--w:{barra}%" title="{brl(r["investimento"])}">{brl(r["investimento"], 0)}</td>'
+            f'<td data-l="Cliques">{num(r.get("cliques"))}</td><td data-l="Conv.">{num(r.get("conversoes"))}</td>'
+            f'<td data-l="CPA" class="{faixa(r.get("custo_conversao"), media)}">{brl_auto(r.get("custo_conversao"))}</td></tr>')
+    google_tab = ('<table class="sp-t"><colgroup><col><col style="width:19%"><col style="width:14%"><col style="width:12%"><col style="width:17%"></colgroup>'
+                  '<thead><tr><th>Campanha</th><th>Invest.</th><th>Cliques</th><th>Conv.</th><th>CPA</th></tr></thead><tbody>'
+                  + ("".join(linhas) or '<tr><td colspan="5" class="sp-none">Nenhuma campanha ativa no momento.</td></tr>')
+                  + '</tbody></table>')
+
+# ---------- origem dos leads ----------
+if rd is None or (mm is None and gm is None):
+    origem = sem_dados("A origem dos leads aparece quando RD Station e ao menos uma mídia estiverem com dados.")
+else:
+    g_int = round(g_conv)
+    pago = m_leads + g_int
+    org = max(rd_conv - pago, 0)
+    soma = (m_leads + g_int + org) or 1
+    pc = lambda v: f"{round(v / soma * 100)}%"
+    segs = "".join(f'<div style="flex:{v} 1 0;background:{c}" title="{t}: {num(v)}">{pc(v) if v / soma > 0.1 else ""}</div>'
+                   for v, c, t in ((m_leads, "var(--c-meta)", "Meta Ads"), (g_int, "var(--c-google)", "Google Ads"),
+                                   (org, "var(--c-org)", "Orgânico / outros")) if v)
+
+    def lin(cor, rot, det, val, share="", cls=""):
+        d = f'<div class="sp-ol-d">{det}</div>' if det else ""
+        return (f'<i class="sp-dot {cls}" style="background:{cor}"></i><div class="sp-ol-l {cls}">{rot}{d}</div>'
+                f'<div class="sp-ol-p {cls}">{share}</div><div class="sp-n {cls}">{num(val)}</div>')
+    g_det = "sem dados do Google nesta atualização" if gm is None else None
+    origem = (f'<div class="sp-ob">{segs}</div><div class="sp-ol">'
+              + lin("var(--c-meta)", "Meta Ads", None, m_leads, pc(m_leads))
+              + lin("var(--c-google)", "Google Ads", g_det, g_int, pc(g_int))
+              + lin("var(--c-org)", "Orgânico / outros", "estimativa: total RD menos o pago", org, pc(org))
+              + '<div class="sp-hr"></div>'
+              + lin("var(--sp-azul)", "Total pago", None, pago, pc(pago))
+              + lin("var(--c-rd)", "Total RD Station", None, rd_conv, "", "sp-tot")
+              + "</div>")
+
+# ---------- conversões por página ----------
+TIPO = {"LandingPage": "landing page", "LandingPage::Popup": "pop-up", "Popup": "pop-up",
+        "LandingPage::Embeddable": "formulário", "Forms": "formulário"}
+if rd is None:
+    rd_bars = sem_dados("Sem dados do RD Station nesta atualização.")
+else:
+    conv = sorted([r for r in rd_rows if r["conversoes"] > 0], key=lambda r: (-r["conversoes"], -r["visitas"]))
+    mx = max([r["conversoes"] for r in conv] or [1])
+    itens = []
+    for i, r in enumerate(conv):
+        tip = (f'{r["ativo"]} — {TIPO.get(r["tipo"], r["tipo"])} · {num(r["conversoes"])} conversões · '
+               f'{num(r["visitas"])} visitas' + (f' · taxa {pct(r["taxa"])}' if r.get("taxa") is not None else ""))
+        itens.append(f'<div class="sp-bar{" sp-top" if i == 0 else ""}" title="{E(tip)}"><span class="sp-bar-l">{E(r["ativo"])}</span>'
+                     f'<span class="sp-bar-t"><i style="width:{max(r["conversoes"] / mx * 100, 2):.1f}%"></i></span>'
+                     f'<b>{num(r["conversoes"])}</b></div>')
+    rd_bars = '<div class="sp-bars">' + ("".join(itens) or '<div class="sp-empty">Nenhuma conversão no mês até agora.</div>') + "</div>"
+
+
+def chip(d):
+    v = metav(d, "Sincronizado em")
+    if d is None:
+        return '<span class="sp-chip sp-chip-w">sem dados</span>'
+    return f'<span class="sp-chip" title="Dados sincronizados em {E(v)}">{E((v or "")[-5:])}</span>'
+
+
+p = (rd or {}).get("periodo", {})
+rd_per = (f'{p["start_date"][8:10]}/{p["start_date"][5:7]} a {p["end_date"][8:10]}/{p["end_date"][5:7]}'
+          if p.get("start_date") and p.get("end_date") else "mês")
+
+dados_em = max([v for v in (metav(x, "Sincronizado em") for x in (mc, mm, gc, gm, rd)) if v] or [""],
+               key=lambda s: (s[6:10], s[3:5], s[0:2], s[11:]))
 
 page = f"""<!doctype html>
 <html lang="pt-BR">
@@ -170,89 +232,180 @@ page = f"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#243469">
 <title>Painel de Inbound SISPRO</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=Quicksand:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=Quicksand:wght@600;700&display=swap">
 <style>
-:root {{
-  --navy:#243469; --blue:#3f61aa; --red:#b70e0c;
-  --bg:#f5f7fb; --surface:#ffffff; --fg:#18213d; --muted:#5b6585; --line:#dfe4ef; --soft:#eef2f9;
-  --head-bg:#243469; --head-fg:#ffffff; --head-muted:#c3cde6;
-  --c-google:#3f61aa; --c-meta:#b70e0c; --warn-bg:#fdf1e6; --warn-fg:#8a4a07;
-  --f-display:"Quicksand", "Segoe UI", system-ui, sans-serif; --f-body:"Open Sans", "Segoe UI", system-ui, sans-serif;
+:root{{--sp-azul:#243469;--sp-azul2:#3f61aa;--sp-verm:#b70e0c;--sp-verm2:#5a0a00;--sp-bg:#f3f5fa;--sp-card:#fff;--sp-line:#dfe4f0;--sp-txt:#1b2240;--sp-mut:#5b6584;
+  --c-meta:#6246ea;--c-meta-t:#efecfd;--c-google:#188038;--c-google-t:#e8f4ec;--c-rd:#d9480f;--c-rd-t:#fdeee6;--c-org:#8a94b0;--c-ok:#188038;--c-bad:#c92a2a;--k:1}}
+*{{box-sizing:border-box}}
+html,body{{margin:0;background:var(--sp-bg)}}
+body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--sp-txt);-webkit-text-size-adjust:100%}}
+.sp{{display:flex;flex-direction:column;min-height:100vh}}
+.sp-head{{background:linear-gradient(120deg,#1a2657 0%,var(--sp-azul) 45%,var(--sp-azul2) 100%);color:#fff;min-height:calc(60px*var(--k));flex:none;
+  padding:calc(8px*var(--k)) max(16px,env(safe-area-inset-right)) calc(8px*var(--k)) max(16px,env(safe-area-inset-left));display:flex;align-items:center;gap:14px;position:relative}}
+.sp-head::after{{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:linear-gradient(90deg,var(--sp-verm),var(--sp-verm2))}}
+.sp-logo{{width:calc(104px*var(--k));height:calc(37px*var(--k));flex:none;background:url(data:image/png;base64,{LOGO}) no-repeat left center/contain}}
+.sp-head-txt{{flex:1;min-width:0;border-left:1px solid rgba(255,255,255,.3);padding-left:14px}}
+.sp-head h1{{font-family:Quicksand,"Open Sans",sans-serif;font-weight:700;font-size:calc(19px*var(--k));margin:0;line-height:1.1}}
+.sp-head p{{margin:3px 0 0;font-size:calc(11px*var(--k));color:rgba(255,255,255,.82);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.sp-clock{{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}}
+.sp-clock-h{{font-size:calc(24px*var(--k));font-weight:700;line-height:1}}
+.sp-clock-s{{font-size:calc(10.5px*var(--k));color:rgba(255,255,255,.82);margin-top:4px}}
+.sp-live{{display:inline-block;width:7px;height:7px;border-radius:50%;background:#4ade80;margin-right:5px;vertical-align:1px;box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:pulse 2s infinite}}
+@keyframes pulse{{70%{{box-shadow:0 0 0 6px rgba(74,222,128,0)}}100%{{box-shadow:0 0 0 0 rgba(74,222,128,0)}}}}
+.sp-body{{padding:calc(10px*var(--k)) max(10px,env(safe-area-inset-right)) calc(10px*var(--k)) max(10px,env(safe-area-inset-left));display:grid;grid-template-rows:auto minmax(0,1fr) minmax(0,1fr);gap:calc(10px*var(--k));flex:1;min-height:0}}
+.sp-kpis{{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:calc(8px*var(--k))}}
+.sp-kpi{{background:linear-gradient(180deg,var(--c-meta-t),#fff 70%);border:1px solid var(--sp-line);border-radius:12px;padding:calc(8px*var(--k)) calc(11px*var(--k)) calc(8px*var(--k)) calc(14px*var(--k));position:relative;overflow:hidden;min-width:0;box-shadow:0 1px 2px rgba(27,34,64,.05)}}
+.sp-kpi::before{{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c-meta)}}
+.sp-k-google{{background:linear-gradient(180deg,var(--c-google-t),#fff 70%)}}.sp-k-google::before{{background:var(--c-google)}}
+.sp-k-rd{{background:linear-gradient(180deg,var(--c-rd-t),#fff 70%)}}.sp-k-rd::before{{background:var(--c-rd)}}
+.sp-kpi-l{{font-size:calc(9.5px*var(--k));font-weight:700;color:var(--sp-mut);text-transform:uppercase;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.sp-kpi-l i{{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--c-meta)}}
+.sp-k-google .sp-kpi-l i{{background:var(--c-google)}}.sp-k-rd .sp-kpi-l i{{background:var(--c-rd)}}
+.sp-kpi-v{{font-family:Quicksand,"Open Sans",sans-serif;font-size:calc(23px*var(--k));font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;line-height:1.1;white-space:nowrap}}
+.sp-kpi-s{{font-size:calc(10.5px*var(--k));color:var(--sp-mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;z-index:1}}
+.sp-kpi-s b{{color:var(--sp-txt)}}
+.sp-spark{{position:absolute;right:calc(10px*var(--k));bottom:calc(8px*var(--k));width:30%;height:calc(30px*var(--k));opacity:.28}}
+.sp-kpi-v,.sp-kpi-l{{position:relative;z-index:1}}
+.sp-wait{{color:var(--c-rd);font-weight:600}}
+.sp-row{{display:grid;gap:calc(10px*var(--k));min-height:0}}
+.sp-rowA{{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}}
+.sp-rowB{{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
+.sp-sec{{background:var(--sp-card);border:1px solid var(--sp-line);border-top:3px solid var(--c-meta);border-radius:12px;padding:calc(9px*var(--k)) calc(12px*var(--k)) calc(10px*var(--k));display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;box-shadow:0 1px 2px rgba(27,34,64,.05)}}
+.sp-s-google{{border-top-color:var(--c-google)}}.sp-s-rd{{border-top-color:var(--c-rd)}}
+.sp-sec-h{{display:flex;align-items:center;gap:7px;margin-bottom:6px;flex:none;min-width:0}}
+.sp-tag{{font-size:calc(9px*var(--k));font-weight:700;color:#fff;background:var(--c-meta);border-radius:999px;padding:2px 8px;letter-spacing:.3px;text-transform:uppercase;white-space:nowrap}}
+.sp-tag.g{{background:var(--c-google)}}.sp-tag.r{{background:var(--c-rd)}}
+.sp-sec h2{{font-family:Quicksand,"Open Sans",sans-serif;font-size:calc(14.5px*var(--k));font-weight:700;color:var(--sp-azul);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.sp-sec-n{{font-size:calc(10px*var(--k));color:var(--sp-mut);margin-left:auto;white-space:nowrap;display:flex;align-items:center;gap:6px}}
+.sp-chip{{font-size:calc(9.5px*var(--k));font-weight:600;color:var(--sp-mut);background:#eef1f8;border-radius:999px;padding:1px 7px}}
+.sp-chip-w{{color:#8a4a07;background:#fdf1e6}}
+.sp-fill{{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}}
+.sp-t{{width:100%;border-collapse:collapse;font-size:calc(12px*var(--k));font-variant-numeric:tabular-nums;table-layout:fixed}}
+.sp-t th{{position:sticky;top:0;background:#fff;padding:calc(4px*var(--k)) 6px;text-align:right;font-size:calc(9.5px*var(--k));text-transform:uppercase;letter-spacing:.2px;color:var(--sp-mut);font-weight:700;border-bottom:2px solid var(--sp-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1}}
+.sp-t th:first-child,.sp-t td:first-child{{text-align:left}}
+.sp-t td{{text-align:right;padding:calc(6px*var(--k)) 6px;border-bottom:1px solid var(--sp-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}}
+.sp-t td:first-child{{font-weight:600}}
+.sp-t tbody tr:nth-child(even){{background:#f8f9fc}}
+.sp-t tbody tr:hover{{background:#eef1fb}}
+.sp-t small{{display:block;font-size:calc(9.5px*var(--k));font-weight:400;color:var(--sp-mut);overflow:hidden;text-overflow:ellipsis}}
+.sp-t td.sp-good{{color:var(--c-ok);font-weight:700}}.sp-t td.sp-bad{{color:var(--c-bad);font-weight:700}}
+.sp-inv{{font-weight:600;background:linear-gradient(90deg,var(--c-meta),var(--c-meta)) no-repeat right bottom 3px/var(--w) 3px}}
+.sp-inv-g{{background-image:linear-gradient(90deg,var(--c-google),var(--c-google))}}
+.sp-none{{text-align:center!important;color:var(--sp-mut)}}
+.sp-legnote{{font-size:calc(9.5px*var(--k));color:var(--sp-mut);margin:6px 0 0;flex:none}}
+.sp-legnote b{{color:var(--c-ok)}}.sp-legnote b.bad{{color:var(--c-bad)}}
+.sp-empty{{padding:16px;text-align:center;color:var(--sp-mut);font-size:calc(11.5px*var(--k));border:1px dashed var(--sp-line);border-radius:10px;background:#fafbfe;margin-top:4px}}
+.sp-orig{{display:flex;flex-direction:column;gap:calc(12px*var(--k));flex:1;min-height:0;justify-content:center}}
+.sp-ob{{display:flex;height:calc(34px*var(--k));border-radius:9px;overflow:hidden;background:#eef1f8;gap:2px}}
+.sp-ob div{{display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:calc(13px*var(--k));min-width:4px}}
+.sp-ol{{display:grid;grid-template-columns:auto 1fr auto auto;gap:calc(8px*var(--k)) 10px;font-size:calc(13px*var(--k));align-items:center}}
+.sp-dot{{display:inline-block;width:calc(11px*var(--k));height:calc(11px*var(--k));border-radius:3px}}
+.sp-ol-l{{font-weight:600;min-width:0}}.sp-ol-d{{font-size:calc(10px*var(--k));font-weight:400;color:var(--sp-mut)}}
+.sp-ol-p{{font-size:calc(11px*var(--k));color:var(--sp-mut);font-variant-numeric:tabular-nums;text-align:right}}
+.sp-n{{font-family:Quicksand,"Open Sans",sans-serif;font-weight:700;font-variant-numeric:tabular-nums;font-size:calc(19px*var(--k));text-align:right}}
+.sp-hr{{grid-column:1/-1;border-top:1px solid var(--sp-line);margin:2px 0}}
+.sp-ol .sp-n.sp-tot{{color:var(--c-rd)}}
+.sp-bars{{display:flex;flex-direction:column;gap:calc(6px*var(--k))}}
+.sp-bar{{display:grid;grid-template-columns:minmax(0,42%) 1fr calc(30px*var(--k));align-items:center;gap:8px;font-size:calc(11.5px*var(--k))}}
+.sp-bar-l{{text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.sp-bar-t{{height:calc(20px*var(--k));background:#f6f7fb;border-radius:4px;overflow:hidden}}
+.sp-bar-t i{{display:block;height:100%;background:var(--c-rd);opacity:.6;border-radius:4px}}
+.sp-bar.sp-top .sp-bar-t i{{opacity:1}}
+.sp-bar b{{font-variant-numeric:tabular-nums}}
+.sp-foot{{font-size:calc(9.5px*var(--k));color:var(--sp-mut);padding:0 max(12px,env(safe-area-inset-left)) 8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}}
+/* celular e telas estreitas: uma coluna, rolagem normal */
+@media (max-width:759px){{
+  :root{{--k:1}}
+  .sp-body{{display:flex;flex-direction:column}}
+  .sp-row{{grid-template-columns:minmax(0,1fr)}}
+  .sp-kpis{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .sp-kpis .sp-kpi:last-child{{grid-column:1/-1}}
+  .sp-head p,.sp-clock-s span.sp-long{{display:none}}
+  .sp-head{{gap:10px}} .sp-logo{{width:84px;height:30px}} .sp-head-txt{{padding-left:10px}}
+  .sp-fill{{overflow:visible}}
+  .sp-spark{{display:none}}
+  .sp-sec-h{{flex-wrap:wrap}} .sp-sec h2{{white-space:normal}}
+  .sp-t,.sp-t tbody,.sp-t tr{{display:block}} .sp-t colgroup,.sp-t thead{{display:none}}
+  .sp-t tr{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;padding:10px 2px;border-bottom:1px solid var(--sp-line)}}
+  .sp-t tbody tr:nth-child(even){{background:transparent}}
+  .sp-t td{{display:block;border:0;padding:0;text-align:left;white-space:normal}}
+  .sp-t td:first-child{{grid-column:1/-1;font-size:14px}}
+  .sp-t td[data-l]::before{{content:attr(data-l);display:block;font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--sp-mut);font-weight:700}}
+  .sp-inv{{background-position:left bottom 0}}
+  .sp-bar{{grid-template-columns:minmax(0,45%) 1fr 26px}}
 }}
-@media (prefers-color-scheme: dark) {{ :root:not([data-theme="light"]) {{
-  --bg:#0f1426; --surface:#161d35; --fg:#e7ebf6; --muted:#9aa5c4; --line:#283255; --soft:#1c2442;
-  --head-bg:#1a2550; --head-fg:#ffffff; --head-muted:#aab6da; --c-google:#7f9be0; --c-meta:#f0625f;
-  --warn-bg:#3a2a14; --warn-fg:#f3c58a; color-scheme:dark }} }}
-* {{ box-sizing:border-box }}
-html, body {{ margin:0 }}
-body {{ background:var(--bg); color:var(--fg); font-family:var(--f-body); font-size:14px; line-height:1.5; -webkit-text-size-adjust:100% }}
-.wrap {{ max-width:1180px; margin:0 auto; padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)) }}
-header {{ background:var(--head-bg); color:var(--head-fg) }}
-header .wrap {{ padding-block:28px 26px; display:flex; flex-wrap:wrap; gap:12px 32px; align-items:flex-end; justify-content:space-between }}
-h1 {{ font-family:var(--f-display); font-weight:700; font-size:clamp(24px, 4vw, 32px); margin:0; letter-spacing:.2px; text-wrap:balance }}
-.eyebrow {{ font-size:12px; text-transform:uppercase; letter-spacing:1.2px; color:var(--head-muted); margin-bottom:4px }}
-.stamp {{ font-size:13px; color:var(--head-muted); text-align:right }}
-.stamp b {{ color:var(--head-fg); font-weight:600 }}
-main.wrap {{ padding-block:24px 48px; display:grid; gap:28px }}
-.kpis {{ display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:10px; overflow:hidden }}
-.kpi {{ background:var(--surface); padding:16px 18px; display:grid; gap:4px; align-content:start }}
-.kl {{ font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.8px; font-weight:600 }}
-.kv {{ font-family:var(--f-display); font-size:28px; font-weight:700; font-variant-numeric:tabular-nums }}
-.kf {{ font-size:12.5px; color:var(--muted) }}
-.dot {{ display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; vertical-align:0 }}
-.dot.g {{ background:var(--c-google) }} .dot.m {{ background:var(--c-meta) }}
-h2 {{ font-family:var(--f-display); font-size:19px; font-weight:700; margin:0; text-wrap:balance }}
-.sec {{ display:grid; gap:12px; min-width:0 }}
-.sh {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 16px }}
-.sh p {{ margin:0; color:var(--muted); font-size:13px }}
-.charts {{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:20px }}
-.panel {{ background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:16px; display:grid; gap:8px; min-width:0 }}
-.panel h3 {{ margin:0; font-size:14px; font-weight:600 }}
-.legend {{ display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12.5px; color:var(--muted) }}
-svg {{ width:100%; height:auto; display:block }}
-svg .grid {{ stroke:var(--line); stroke-width:1 }}
-svg .ax {{ fill:var(--muted); font-size:11px; font-family:var(--f-body) }}
-svg .bg {{ fill:var(--c-google) }} svg .bm {{ fill:var(--c-meta) }}
-.tw {{ overflow-x:auto; background:var(--surface); border:1px solid var(--line); border-radius:10px; -webkit-overflow-scrolling:touch }}
-table {{ border-collapse:collapse; width:100%; min-width:760px; font-variant-numeric:tabular-nums }}
-th, td {{ padding:9px 12px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top }}
-th {{ font-size:11.5px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); font-weight:600; background:var(--soft); white-space:nowrap }}
-td.n, th.n {{ text-align:right; white-space:nowrap }}
-td.empty {{ color:var(--muted); text-align:center; padding:20px }}
-tbody tr:last-child td {{ border-bottom:0 }}
-.chip {{ display:inline-block; font-size:11.5px; padding:1px 8px; border-radius:999px; background:var(--soft); color:var(--muted); white-space:nowrap; border:1px solid var(--line) }}
-.chip.warn {{ background:var(--warn-bg); color:var(--warn-fg); border-color:transparent }}
-.notice {{ background:var(--warn-bg); color:var(--warn-fg); border-radius:10px; padding:12px 16px; font-size:13px }}
-.sub {{ display:block; font-size:11.5px; color:var(--muted) }}
-code {{ font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px }}
-.badge {{ font-size:12px; font-weight:700; color:#fff; border-radius:4px; padding:1px 7px; margin-right:8px; vertical-align:2px }}
-.badge.g {{ background:var(--blue) }} .badge.m {{ background:var(--red) }} .badge.r {{ background:var(--navy) }}
-footer {{ color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); padding-top:16px }}
-@media (max-width: 860px) {{ .kpis {{ grid-template-columns:repeat(2, minmax(0,1fr)) }} .charts {{ grid-template-columns:minmax(0,1fr) }} }}
-@media (max-width: 420px) {{ .kpis {{ grid-template-columns:minmax(0,1fr) }} .stamp {{ text-align:left }} }}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-  <div><div class="eyebrow">Grupo SISPRO · Marketing</div><h1>Painel de Inbound SISPRO</h1></div>
-  <div class="stamp">Mês de referência: <b>{mes_nome}</b><br>Página gerada em <b>{now.strftime('%d/%m/%Y às %H:%M')}</b> (Brasília)</div>
-</div></header>
-<main class="wrap">
-  {alerta_kpi}
-  <section class="kpis" aria-label="Resumo do mês">{kpis}</section>
-  <section class="charts">
-    <div class="panel"><h3 id="t-inv">Investimento por dia (R$)</h3>
-      <div class="legend"><span><i class="dot g"></i>Google Ads</span><span><i class="dot m"></i>Meta Ads</span></div>{chart_inv}</div>
-    <div class="panel"><h3 id="t-lead">Conversões e leads por dia</h3>
-      <div class="legend"><span><i class="dot g"></i>Conversões Google</span><span><i class="dot m"></i>Leads Meta</span></div>{chart_lead}</div>
-  </section>
-  <section class="sec"><div class="sh"><h2><span class="badge g">G</span>Google Ads · campanhas ativas</h2><p>{E(metav(gc, "Conta", "SISPRO"))} · acumulado desde o início · {num(g_cli)} cliques no mês · {sync(gc)}</p></div>{g_tab}</section>
-  <section class="sec"><div class="sh"><h2><span class="badge m">M</span>Meta Ads · campanhas ativas</h2><p>{E(metav(mc, "Conta", "SISPRO Ads"))} · acumulado desde o início · {num(m_cli)} cliques no link no mês · {sync(mc)}</p></div>{m_tab}</section>
-  <section class="sec"><div class="sh"><h2><span class="badge r">RD</span>RD Station · conversões por ativo</h2><p>Período {rd_per} · ativos com visitas ou conversões · {sync(rd)}</p></div>{rd_tab}</section>
-  <footer>Dados de Google Ads, Meta Ads e RD Station Marketing, atualizados automaticamente de segunda a sexta, a cada 30 minutos, das 8h30 às 17h30. Investimento e cliques do mês consideram o mês corrente; as tabelas de campanhas mostram o acumulado desde o início de cada campanha ativa.</footer>
-</main>
+<div class="sp" id="painel">
+  <header class="sp-head">
+    <span class="sp-logo" role="img" aria-label="SISPRO"></span>
+    <div class="sp-head-txt">
+      <h1>Painel de Inbound</h1>
+      <p>Meta Ads · Google Ads · RD Station · mês corrente · atualiza a cada 30 min, 8h30–17h30</p>
+    </div>
+    <div class="sp-clock"><div class="sp-clock-h" id="sp-hora">{now.strftime('%H:%M')}</div>
+      <div class="sp-clock-s"><span class="sp-live"></span>dados de {E(dados_em[-5:] if dados_em else now.strftime('%H:%M'))}<span class="sp-long" id="sp-prox"></span></div></div>
+  </header>
+  <main class="sp-body">
+    <section class="sp-kpis" aria-label="Resumo do mês">{kpis}</section>
+    <div class="sp-row sp-rowA">
+      <section class="sp-sec">
+        <div class="sp-sec-h"><span class="sp-tag">Meta Ads</span><h2>Campanhas ativas</h2><span class="sp-sec-n">acumulado {chip(mc)}</span></div>
+        <div class="sp-fill">{meta_tab}</div>
+        <p class="sp-legnote">Custo por resultado comparado com campanhas do mesmo tipo: <b>●</b> abaixo da média · <b class="bad">●</b> 30%+ acima</p>
+      </section>
+      <section class="sp-sec sp-s-rd">
+        <div class="sp-sec-h"><span class="sp-tag r">RD Station</span><h2>Origem dos leads</h2><span class="sp-sec-n">mês {chip(rd)}</span></div>
+        <div class="sp-orig">{origem}</div>
+      </section>
+    </div>
+    <div class="sp-row sp-rowB">
+      <section class="sp-sec sp-s-google">
+        <div class="sp-sec-h"><span class="sp-tag g">Google Ads</span><h2>Campanhas ativas</h2><span class="sp-sec-n">acumulado {chip(gc)}</span></div>
+        <div class="sp-fill">{google_tab}</div>
+      </section>
+      <section class="sp-sec sp-s-rd">
+        <div class="sp-sec-h"><span class="sp-tag r">RD Station</span><h2>Conversões por página</h2><span class="sp-sec-n">{rd_per} {chip(rd)}</span></div>
+        <div class="sp-fill">{rd_bars}</div>
+      </section>
+    </div>
+  </main>
+  <footer class="sp-foot"><span>Grupo SISPRO · Marketing</span><span>Página gerada em {now.strftime('%d/%m/%Y às %H:%M')} (Brasília)</span></footer>
+</div>
+<script>
+(function(){{
+  var pad=function(n){{return String(n).padStart(2,'0')}};
+  function agoraBR(){{ var d=new Date(); return new Date(d.getTime()+(d.getTimezoneOffset()-180)*60000); }}
+  function prox(d){{
+    var m=d.getHours()*60+d.getMinutes(), dow=d.getDay();
+    if(dow>0&&dow<6) for(var t=510;t<=1050;t+=30) if(t>m) return pad(Math.floor(t/60))+'h'+pad(t%60);
+    return null;
+  }}
+  function tick(){{
+    var d=agoraBR(); document.getElementById('sp-hora').textContent=pad(d.getHours())+':'+pad(d.getMinutes());
+    var p=prox(d); document.getElementById('sp-prox').textContent=p?' · próxima: '+p:' · próxima: dia útil, 08h30';
+  }}
+  tick(); setInterval(tick,20000);
+  /* tela cheia em monitores: tudo cabe sem rolagem */
+  function fit(){{
+    var el=document.getElementById('painel'), W=window.innerWidth, H=window.innerHeight;
+    if(W<760){{ el.style.height=''; document.documentElement.style.setProperty('--k',1); return; }}
+    var k=Math.min(Math.max(Math.min(W/1280,H/720),0.85),2.4);
+    document.documentElement.style.setProperty('--k',k.toFixed(3));
+    el.style.height=H+'px';
+  }}
+  fit(); window.addEventListener('resize',fit);
+  /* recarrega sozinho depois de cada atualização (dias úteis, 8h30–17h30) */
+  var d=agoraBR(), m=d.getHours()*60+d.getMinutes(), alvo=null;
+  if(d.getDay()>0&&d.getDay()<6) for(var t=510;t<=1050;t+=30) if(t+10>m){{ alvo=t+10; break; }}
+  var ms=alvo?(alvo-m)*60000:3*3600000;
+  setTimeout(function(){{ location.reload(); }}, Math.max(ms,60000));
+}})();
+</script>
 </body>
 </html>
 """
