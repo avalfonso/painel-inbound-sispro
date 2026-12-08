@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       codigo:
-        description: "Código (code=...) que aparece no endereço depois de autorizar o app no RD"
+        description: "Cole aqui o endereço inteiro (ou só o código) da página que abriu depois de autorizar o app no RD"
         required: true
 
 permissions:
@@ -25,6 +25,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
+          case "$CODIGO" in *code=*) CODIGO=$(printf '%s' "$CODIGO" | sed -E 's/.*[?&]code=([^&#]*).*/\1/');; esac
+          echo "::add-mask::$CODIGO"
           test -n "$RD_CLIENT_ID" && test -n "$RD_CLIENT_SECRET" || { echo "Cadastre RD_CLIENT_ID e RD_CLIENT_SECRET nos segredos"; exit 1; }
           body=$(jq -n --arg a "$RD_CLIENT_ID" --arg b "$RD_CLIENT_SECRET" --arg c "$CODIGO" '{client_id:$a,client_secret:$b,code:$c}')
           resp=$(curl -sS -X POST "https://api.rd.services/auth/token?token_by=code" -H 'Content-Type: application/json' -d "$body")
