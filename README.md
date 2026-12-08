@@ -18,19 +18,16 @@ sem o link (ou a senha), o arquivo publicado é ilegível — inclusive para que
 |---|---|
 | `PAINEL_SENHA` | Senha do painel. Trocar a senha (e o salt) invalida todos os links antigos. |
 | `PAINEL_SALT` | 32 caracteres hexadecimais. Fixo, para o link continuar válido entre atualizações. |
-| `GOOGLE_ADS_DEVELOPER_TOKEN` | Developer token da conta gerenciadora (Google Ads → Ferramentas → Central de API). |
-| `GOOGLE_ADS_CLIENT_ID` / `GOOGLE_ADS_CLIENT_SECRET` | Cliente OAuth (tipo "App para computador") no Google Cloud. |
-| `GOOGLE_ADS_REFRESH_TOKEN` | Refresh token gerado com esse cliente, escopo `https://www.googleapis.com/auth/adwords`. |
-| `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | (opcional) ID da conta gerenciadora (MCC), só números. |
+| `GOOGLE_ADS_SA_JSON` | Conteúdo do arquivo JSON da chave da **conta de serviço** do Google Cloud (projeto com a Google Ads API ativada e nível de acesso Explorer ou superior). A conta de serviço precisa ser adicionada como usuário **somente leitura** na conta SISPRO do Google Ads. Desde 09/09/2026 a API não usa mais developer token nem exige conta administradora. |
+| `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | (opcional) só se o acesso for feito através de uma conta administradora. |
 | `META_ACCESS_TOKEN` | Token de **usuário do sistema** (Business Manager), permissão `ads_read`, ativo SISPRO Ads. Não expira. |
 | `RD_CLIENT_ID` / `RD_CLIENT_SECRET` / `RD_REFRESH_TOKEN` | App privado na RD Station App Store com acesso à conta. |
 
 Variáveis opcionais (aba *Variables*): `GOOGLE_ADS_CUSTOMER_ID` (padrão 9362103186) e `META_AD_ACCOUNT_ID` (padrão 1766040697002047).
 
-### Atenção ao Google: login que expira em 7 dias
-Se o projeto do Google Cloud estiver com a tela de consentimento OAuth em **"Testing"**, o refresh token
-expira em 7 dias. Em **Google Cloud → APIs e serviços → Tela de consentimento OAuth**, mude para
-**"Em produção"** (ou tipo **Interno**, se for conta Google Workspace) antes de gerar o refresh token.
+### Por que conta de serviço no Google
+A chave de conta de serviço não expira (diferente do login OAuth em modo "Testing", que caía a cada 7 dias).
+Para revogar o acesso, basta excluir a chave no Google Cloud ou remover o usuário na conta do Google Ads.
 
 ## Operação
 
