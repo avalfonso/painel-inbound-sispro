@@ -31,7 +31,10 @@ def acao(lista, *tipos):
 
 LEAD = ("lead", "offsite_conversion.fb_pixel_lead", "onsite_conversion.lead_grouped")
 OBJ = {"OUTCOME_LEADS": "Leads", "OUTCOME_TRAFFIC": "Tráfego", "OUTCOME_ENGAGEMENT": "Engajamento",
-       "OUTCOME_AWARENESS": "Reconhecimento", "OUTCOME_SALES": "Vendas", "OUTCOME_APP_PROMOTION": "Promoção de app"}
+       "OUTCOME_AWARENESS": "Reconhecimento", "OUTCOME_SALES": "Vendas", "OUTCOME_APP_PROMOTION": "Promoção de app",
+       "LINK_CLICKS": "Tráfego", "LEAD_GENERATION": "Leads", "CONVERSIONS": "Vendas", "POST_ENGAGEMENT": "Engajamento",
+       "PAGE_LIKES": "Engajamento", "REACH": "Reconhecimento", "BRAND_AWARENESS": "Reconhecimento",
+       "VIDEO_VIEWS": "Engajamento", "MESSAGES": "Engajamento", "APP_INSTALLS": "Promoção de app"}
 IND = {"offsite_conversion.fb_pixel_lead": "Leads no site", "onsite_conversion.lead_grouped": "Leads (formulário)",
        "lead": "Leads", "omni_landing_page_view": "Visualizações da LP", "landing_page_view": "Visualizações da LP",
        "link_click": "Cliques no link", "reach": "Alcance", "post_engagement": "Engajamentos",
