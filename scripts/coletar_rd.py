@@ -1,12 +1,20 @@
 """RD Station Marketing -> data/rd_conversoes.json (mês corrente, só leitura)"""
-import requests
+import os, subprocess, requests
 from comum import gravar, exigir, agora_brasilia
 
-cid, csec, rtok = exigir("RD_CLIENT_ID", "RD_CLIENT_SECRET", "RD_REFRESH_TOKEN")
+cid, csec = exigir("RD_CLIENT_ID", "RD_CLIENT_SECRET")
+rtok = os.environ.get("RD_REFRESH_TOKEN")
+if not rtok:  # token guardado pelo workflow "RD Station - conectar", criptografado com RD_CLIENT_SECRET
+    arq = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "inicial", "rd_token.enc")
+    if not os.path.exists(arq):
+        raise SystemExit("RD Station ainda não conectado (rode o workflow 'RD Station - conectar')")
+    rtok = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-a", "-A",
+                           "-pass", "env:RD_CLIENT_SECRET", "-in", arq],
+                          capture_output=True, text=True, check=True).stdout.strip()
 API = "https://api.rd.services"
 
-t = requests.post(f"{API}/auth/token", json={"client_id": cid, "client_secret": csec,
-                                             "refresh_token": rtok}, timeout=60)
+t = requests.post(f"{API}/auth/token?token_by=refresh_token",
+                  json={"client_id": cid, "client_secret": csec, "refresh_token": rtok}, timeout=60)
 if t.status_code != 200:
     raise SystemExit(f"RD Station: falha ao renovar acesso ({t.status_code})")
 tok = t.json()["access_token"]
