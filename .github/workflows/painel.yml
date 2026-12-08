@@ -1,0 +1,108 @@
+name: Atualizar painel
+
+on:
+  schedule:
+    # Seg a sex, a cada 30 min, 8h00 a 17h30 de Brasília (UTC-3, sem horário de verão)
+    - cron: "0,30 11-20 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: painel
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -q -r requirements.txt
+
+      # Cada fonte roda isolada: se uma falhar, o painel sai com as outras e um aviso.
+      - name: Google Ads
+        continue-on-error: true
+        working-directory: scripts
+        env:
+          DATA_DIR: ../data
+          GOOGLE_ADS_DEVELOPER_TOKEN: ${{ secrets.GOOGLE_ADS_DEVELOPER_TOKEN }}
+          GOOGLE_ADS_CLIENT_ID: ${{ secrets.GOOGLE_ADS_CLIENT_ID }}
+          GOOGLE_ADS_CLIENT_SECRET: ${{ secrets.GOOGLE_ADS_CLIENT_SECRET }}
+          GOOGLE_ADS_REFRESH_TOKEN: ${{ secrets.GOOGLE_ADS_REFRESH_TOKEN }}
+          GOOGLE_ADS_LOGIN_CUSTOMER_ID: ${{ secrets.GOOGLE_ADS_LOGIN_CUSTOMER_ID }}
+          GOOGLE_ADS_CUSTOMER_ID: ${{ vars.GOOGLE_ADS_CUSTOMER_ID }}
+        run: python coletar_google.py
+
+      - name: Meta Ads
+        continue-on-error: true
+        working-directory: scripts
+        env:
+          DATA_DIR: ../data
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          META_AD_ACCOUNT_ID: ${{ vars.META_AD_ACCOUNT_ID }}
+        run: python coletar_meta.py
+
+      - name: RD Station
+        continue-on-error: true
+        working-directory: scripts
+        env:
+          DATA_DIR: ../data
+          RD_CLIENT_ID: ${{ secrets.RD_CLIENT_ID }}
+          RD_CLIENT_SECRET: ${{ secrets.RD_CLIENT_SECRET }}
+          RD_REFRESH_TOKEN: ${{ secrets.RD_REFRESH_TOKEN }}
+        run: python coletar_rd.py
+
+      - name: Gerar e criptografar
+        env:
+          PAINEL_SENHA: ${{ secrets.PAINEL_SENHA }}
+          PAINEL_SALT: ${{ secrets.PAINEL_SALT }}
+        run: |
+          test -n "$PAINEL_SENHA" && test -n "$PAINEL_SALT" || { echo "PAINEL_SENHA/PAINEL_SALT ausentes"; exit 1; }
+          if ! ls data/*.json >/dev/null 2>&1; then
+            if [ -f inicial/dados.enc ]; then
+              echo "nenhuma fonte respondeu; usando os dados iniciais criptografados"
+              mkdir -p data
+              printf '%s' "$PAINEL_SENHA" > /tmp/pw
+              openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass file:/tmp/pw -a -A -in inicial/dados.enc | tar -xzf - -C data
+              rm -f /tmp/pw
+            else
+              echo "nenhuma fonte respondeu; mantendo a versão publicada"; exit 1
+            fi
+          fi
+          mkdir -p build
+          python scripts/gerar_painel.py data build/index.html
+          npx -y staticrypt@3.5.4 build/index.html -d site -c false --short \
+            -p "$PAINEL_SENHA" --salt "$PAINEL_SALT" --remember 30 \
+            --template-title "Painel de Inbound SISPRO" \
+            --template-instructions "Acesso restrito. Abra pelo link compartilhado ou digite a senha." \
+            --template-placeholder "Senha" --template-button "Abrir painel" \
+            --template-remember "Lembrar neste aparelho por 30 dias" \
+            --template-error "Senha incorreta" \
+            --template-color-primary "#243469" --template-color-secondary "#f5f7fb"
+          rm -rf data build
+          touch site/.nojekyll
+          printf 'User-agent: *\nDisallow: /\n' > site/robots.txt
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
