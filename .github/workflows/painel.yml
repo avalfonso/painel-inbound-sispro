@@ -35,10 +35,7 @@ jobs:
         working-directory: scripts
         env:
           DATA_DIR: ../data
-          GOOGLE_ADS_DEVELOPER_TOKEN: ${{ secrets.GOOGLE_ADS_DEVELOPER_TOKEN }}
-          GOOGLE_ADS_CLIENT_ID: ${{ secrets.GOOGLE_ADS_CLIENT_ID }}
-          GOOGLE_ADS_CLIENT_SECRET: ${{ secrets.GOOGLE_ADS_CLIENT_SECRET }}
-          GOOGLE_ADS_REFRESH_TOKEN: ${{ secrets.GOOGLE_ADS_REFRESH_TOKEN }}
+          GOOGLE_ADS_SA_JSON: ${{ secrets.GOOGLE_ADS_SA_JSON }}
           GOOGLE_ADS_LOGIN_CUSTOMER_ID: ${{ secrets.GOOGLE_ADS_LOGIN_CUSTOMER_ID }}
           GOOGLE_ADS_CUSTOMER_ID: ${{ vars.GOOGLE_ADS_CUSTOMER_ID }}
         run: python coletar_google.py
@@ -68,17 +65,16 @@ jobs:
           PAINEL_SALT: ${{ secrets.PAINEL_SALT }}
         run: |
           test -n "$PAINEL_SENHA" && test -n "$PAINEL_SALT" || { echo "PAINEL_SENHA/PAINEL_SALT ausentes"; exit 1; }
-          if ! ls data/*.json >/dev/null 2>&1; then
-            if [ -f inicial/dados.enc ]; then
-              echo "nenhuma fonte respondeu; usando os dados iniciais criptografados"
-              mkdir -p data
-              printf '%s' "$PAINEL_SENHA" > /tmp/pw
-              openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass file:/tmp/pw -a -A -in inicial/dados.enc | tar -xzf - -C data
-              rm -f /tmp/pw
-            else
-              echo "nenhuma fonte respondeu; mantendo a versão publicada"; exit 1
-            fi
+          # Fontes ainda sem credencial usam o retrato inicial criptografado (só preenche o que faltar)
+          if [ -f inicial/dados.enc ]; then
+            mkdir -p data /tmp/ini
+            printf '%s' "$PAINEL_SENHA" > /tmp/pw
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass file:/tmp/pw -a -A -in inicial/dados.enc | tar -xzf - -C /tmp/ini
+            rm -f /tmp/pw
+            for f in /tmp/ini/*.json; do b=$(basename "$f"); [ -f "data/$b" ] || { cp "$f" "data/$b"; echo "retrato inicial: $b"; }; done
+            rm -rf /tmp/ini
           fi
+          ls data/*.json >/dev/null 2>&1 || { echo "nenhuma fonte respondeu; mantendo a versão publicada"; exit 1; }
           mkdir -p build
           python scripts/gerar_painel.py data build/index.html
           npx -y staticrypt@3.5.4 build/index.html -d site -c false --short \
