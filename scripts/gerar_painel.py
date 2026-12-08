@@ -215,7 +215,10 @@ def chip(d):
     v = metav(d, "Sincronizado em")
     if d is None:
         return '<span class="sp-chip sp-chip-w">sem dados</span>'
-    return f'<span class="sp-chip" title="Dados sincronizados em {E(v)}">{E((v or "")[-5:])}</span>'
+    v = v or ""
+    if v[:10] == now.strftime("%d/%m/%Y"):
+        return f'<span class="sp-chip" title="Dados sincronizados em {E(v)}">{E(v[-5:])}</span>'
+    return f'<span class="sp-chip sp-chip-w" title="Dados sincronizados em {E(v)}">{E(v[:5] + " " + v[-5:])}</span>'
 
 
 p = (rd or {}).get("periodo", {})
