@@ -3,7 +3,7 @@ name: Atualizar painel
 on:
   schedule:
     # Seg a sex, a cada 30 min, 8h00 a 17h30 de Brasília (UTC-3, sem horário de verão)
-    - cron: "0,30 11-20 * * 1-5"
+    - cron: "7,37 11-20 * * 1-5"
   workflow_dispatch:
 
 permissions:
