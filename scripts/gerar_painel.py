@@ -86,14 +86,14 @@ def kpi(cls, rotulo, valor, sub, sp="", vazio=False):
 
 
 kpis = "".join([
-    kpi("sp-k-meta", "Investimento Meta · mês", brl(m_inv), f"Conta SISPRO Ads",
-        spark([mmr.get(d, {}).get("investimento") for d in dias_mes], "var(--c-meta)"), mm is None),
-    kpi("sp-k-meta", "Leads Meta · mês", num(m_leads), f"CPL: <b>{brl(m_inv / m_leads) if m_leads else '—'}</b>",
-        spark([mmr.get(d, {}).get("leads") for d in dias_mes], "var(--c-meta)"), mm is None),
     kpi("sp-k-google", "Investimento Google · mês", brl(g_inv), f"Cliques: <b>{num(g_cli)}</b>",
         spark([gmr.get(d, {}).get("investimento") for d in dias_mes], "var(--c-google)"), gm is None),
     kpi("sp-k-google", "Conversões Google · mês", num(g_conv), f"CPA: <b>{brl(g_inv / g_conv) if g_conv else '—'}</b>",
         spark([gmr.get(d, {}).get("conversoes") for d in dias_mes], "var(--c-google)"), gm is None),
+    kpi("sp-k-meta", "Investimento Meta · mês", brl(m_inv), f"Conta SISPRO Ads",
+        spark([mmr.get(d, {}).get("investimento") for d in dias_mes], "var(--c-meta)"), mm is None),
+    kpi("sp-k-meta", "Leads Meta · mês", num(m_leads), f"CPL: <b>{brl(m_inv / m_leads) if m_leads else '—'}</b>",
+        spark([mmr.get(d, {}).get("leads") for d in dias_mes], "var(--c-meta)"), mm is None),
     kpi("sp-k-rd", "Conversões RD · mês", num(rd_conv),
         f"Visitas: <b>{num(rd_vis)}</b> · taxa <b>{pct(rd_conv / rd_vis * 100) if rd_vis else '—'}</b>", "", rd is None),
 ])
@@ -176,7 +176,7 @@ else:
     soma = (m_leads + g_int + org) or 1
     pc = lambda v: f"{round(v / soma * 100)}%"
     segs = "".join(f'<div style="flex:{v} 1 0;background:{c}" title="{t}: {num(v)}">{pc(v) if v / soma > 0.1 else ""}</div>'
-                   for v, c, t in ((m_leads, "var(--c-meta)", "Meta Ads"), (g_int, "var(--c-google)", "Google Ads"),
+                   for v, c, t in ((g_int, "var(--c-google)", "Google Ads"), (m_leads, "var(--c-meta)", "Meta Ads"),
                                    (org, "var(--c-org)", "Orgânico / outros")) if v)
 
     def lin(cor, rot, det, val, share="", cls=""):
@@ -185,8 +185,8 @@ else:
                 f'<div class="sp-ol-p {cls}">{share}</div><div class="sp-n {cls}">{num(val)}</div>')
     g_det = "sem dados do Google nesta atualização" if gm is None else None
     origem = (f'<div class="sp-ob">{segs}</div><div class="sp-ol">'
-              + lin("var(--c-meta)", "Meta Ads", None, m_leads, pc(m_leads))
               + lin("var(--c-google)", "Google Ads", g_det, g_int, pc(g_int))
+              + lin("var(--c-meta)", "Meta Ads", None, m_leads, pc(m_leads))
               + lin("var(--c-org)", "Orgânico / outros", "estimativa: total RD menos o pago", org, pc(org))
               + '<div class="sp-hr"></div>'
               + lin("var(--sp-azul)", "Total pago", None, pago, pc(pago))
@@ -275,7 +275,7 @@ body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;colo
 .sp-wait{{color:var(--c-rd);font-weight:600}}
 .sp-row{{display:grid;gap:calc(10px*var(--k));min-height:0}}
 .sp-rowA{{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}}
-.sp-rowB{{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
+.sp-rowB{{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}}
 .sp-sec{{background:var(--sp-card);border:1px solid var(--sp-line);border-top:3px solid var(--c-meta);border-radius:12px;padding:calc(9px*var(--k)) calc(12px*var(--k)) calc(10px*var(--k));display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;box-shadow:0 1px 2px rgba(27,34,64,.05)}}
 .sp-s-google{{border-top-color:var(--c-google)}}.sp-s-rd{{border-top-color:var(--c-rd)}}
 .sp-sec-h{{display:flex;align-items:center;gap:7px;margin-bottom:6px;flex:none;min-width:0}}
@@ -348,7 +348,7 @@ body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;colo
     <span class="sp-logo" role="img" aria-label="SISPRO"></span>
     <div class="sp-head-txt">
       <h1>Painel de Inbound</h1>
-      <p>Meta Ads · Google Ads · RD Station · mês corrente · atualiza a cada 30 min, 8h30–17h30</p>
+      <p>Google Ads · Meta Ads · RD Station · mês corrente · atualiza a cada 30 min, 8h–17h30</p>
     </div>
     <div class="sp-clock"><div class="sp-clock-h" id="sp-hora">{now.strftime('%H:%M')}</div>
       <div class="sp-clock-s"><span class="sp-live"></span>dados de {E(dados_em[-5:] if dados_em else now.strftime('%H:%M'))}<span class="sp-long" id="sp-prox"></span></div></div>
@@ -356,10 +356,9 @@ body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;colo
   <main class="sp-body">
     <section class="sp-kpis" aria-label="Resumo do mês">{kpis}</section>
     <div class="sp-row sp-rowA">
-      <section class="sp-sec">
-        <div class="sp-sec-h"><span class="sp-tag">Meta Ads</span><h2>Campanhas ativas</h2><span class="sp-sec-n">acumulado {chip(mc)}</span></div>
-        <div class="sp-fill">{meta_tab}</div>
-        <p class="sp-legnote">Custo por resultado comparado com campanhas do mesmo tipo: <b>●</b> abaixo da média · <b class="bad">●</b> 30%+ acima</p>
+      <section class="sp-sec sp-s-google">
+        <div class="sp-sec-h"><span class="sp-tag g">Google Ads</span><h2>Campanhas ativas</h2><span class="sp-sec-n">acumulado {chip(gc)}</span></div>
+        <div class="sp-fill">{google_tab}</div>
       </section>
       <section class="sp-sec sp-s-rd">
         <div class="sp-sec-h"><span class="sp-tag r">RD Station</span><h2>Origem dos leads</h2><span class="sp-sec-n">mês {chip(rd)}</span></div>
@@ -367,9 +366,10 @@ body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;colo
       </section>
     </div>
     <div class="sp-row sp-rowB">
-      <section class="sp-sec sp-s-google">
-        <div class="sp-sec-h"><span class="sp-tag g">Google Ads</span><h2>Campanhas ativas</h2><span class="sp-sec-n">acumulado {chip(gc)}</span></div>
-        <div class="sp-fill">{google_tab}</div>
+      <section class="sp-sec">
+        <div class="sp-sec-h"><span class="sp-tag">Meta Ads</span><h2>Campanhas ativas</h2><span class="sp-sec-n">acumulado {chip(mc)}</span></div>
+        <div class="sp-fill">{meta_tab}</div>
+        <p class="sp-legnote">Custo por resultado comparado com campanhas do mesmo tipo: <b>●</b> abaixo da média · <b class="bad">●</b> 30%+ acima</p>
       </section>
       <section class="sp-sec sp-s-rd">
         <div class="sp-sec-h"><span class="sp-tag r">RD Station</span><h2>Conversões por página</h2><span class="sp-sec-n">{rd_per} {chip(rd)}</span></div>
@@ -385,12 +385,12 @@ body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;colo
   function agoraBR(){{ var d=new Date(); return new Date(d.getTime()+(d.getTimezoneOffset()-180)*60000); }}
   function prox(d){{
     var m=d.getHours()*60+d.getMinutes(), dow=d.getDay();
-    if(dow>0&&dow<6) for(var t=510;t<=1050;t+=30) if(t>m) return pad(Math.floor(t/60))+'h'+pad(t%60);
+    if(dow>0&&dow<6) for(var t=480;t<=1050;t+=30) if(t>m) return pad(Math.floor(t/60))+'h'+pad(t%60);
     return null;
   }}
   function tick(){{
     var d=agoraBR(); document.getElementById('sp-hora').textContent=pad(d.getHours())+':'+pad(d.getMinutes());
-    var p=prox(d); document.getElementById('sp-prox').textContent=p?' · próxima: '+p:' · próxima: dia útil, 08h30';
+    var p=prox(d); document.getElementById('sp-prox').textContent=p?' · próxima: '+p:' · próxima: dia útil, 08h00';
   }}
   tick(); setInterval(tick,20000);
   /* tela cheia em monitores: tudo cabe sem rolagem */
@@ -402,9 +402,9 @@ body{{font-family:"Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif;colo
     el.style.height=H+'px';
   }}
   fit(); window.addEventListener('resize',fit);
-  /* recarrega sozinho depois de cada atualização (dias úteis, 8h30–17h30) */
+  /* recarrega sozinho depois de cada atualização (dias úteis, 8h–17h30) */
   var d=agoraBR(), m=d.getHours()*60+d.getMinutes(), alvo=null;
-  if(d.getDay()>0&&d.getDay()<6) for(var t=510;t<=1050;t+=30) if(t+10>m){{ alvo=t+10; break; }}
+  if(d.getDay()>0&&d.getDay()<6) for(var t=480;t<=1050;t+=30) if(t+10>m){{ alvo=t+10; break; }}
   var ms=alvo?(alvo-m)*60000:3*3600000;
   setTimeout(function(){{ location.reload(); }}, Math.max(ms,60000));
 }})();
