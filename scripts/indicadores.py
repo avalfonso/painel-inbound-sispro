@@ -336,7 +336,7 @@ def main(saida):
     contas, camp, ok = {k: {} for k in EMPRESAS}, Campanhas(), set()
     arq = os.path.join(RAIZ, "guarda", "fichas.enc")
     guarda = ler_guarda(arq)
-    limite = int(env("RD_LIMITE_FICHAS") or 400)
+    limite = int(env("RD_LIMITE_FICHAS") or 800)
 
     def tenta(rotulo, f, *a):
         try:
