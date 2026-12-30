@@ -31,7 +31,8 @@ def menos_meses(d, n):
     return datetime.date(m // 12, m % 12 + 1, min(d.day, calendar.monthrange(m // 12, m % 12 + 1)[1]))
 
 
-INICIO = menos_meses(HOJE.replace(day=1), 24)      # dois anos, para comparar um ano com o anterior
+# desde dez/2024 (o filtro começa em jan/2025), no limite de 36 meses que o Meta guarda
+INICIO = max(menos_meses(HOJE.replace(day=1), 36), min(menos_meses(HOJE.replace(day=1), 24), datetime.date(2024, 12, 1)))
 MES = HOJE.replace(day=1)
 MES_ANT = menos_meses(MES, 1)
 UM_ANO = (HOJE - datetime.timedelta(days=366)).isoformat()
@@ -199,8 +200,8 @@ def rd(emp, conta, hist, guardado, limite):
     except Exception as e:
         print(f"{emp['nome']} RD páginas: {e}")
 
-    # contagem por dia (dois anos) e lista de leads (um ano)
-    base = api.contatos(emp["rd_base"], max(str(INICIO), emp["rd_desde"]), 30)
+    # contagem por dia (todo o histórico) e lista de leads (um ano)
+    base = api.contatos(emp["rd_base"], max(str(INICIO), emp["rd_desde"]), 60)
     desde = max(str(INICIO), emp["rd_desde"])
     dias = collections.Counter((c["created_at"] or "")[:10] for c in {c["uuid"]: c for c in base}.values())
     hist["rd"][emp["nome"]] = {"desde": desde, "dias": {k: v for k, v in sorted(dias.items()) if k >= desde}}
@@ -325,7 +326,7 @@ def pagina(dados):
         return f"data:{tipo};base64," + base64.b64encode(open(os.path.join(PASTA, "ativos", m[1]), "rb").read()).decode()
     html = re.sub(r"\{\{ativo:([\w.-]+)\}\}", ativo, html)
     nomes = "Janeiro Fevereiro Março Abril Maio Junho Julho Agosto Setembro Outubro Novembro Dezembro".split()
-    ms = [menos_meses(MES, i) for i in range(1, 24)]
+    ms = [m for m in (menos_meses(MES, i) for i in range(1, 37)) if m > INICIO]
     html = html.replace("{{meses}}", "".join(f'<option value="{str(x)[:7]}">{nomes[x.month - 1]} de {x.year}</option>' for x in ms))
     j = json.dumps(dados, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     return html.replace("{{adaptador}}", ler("adaptador.js").replace("{{dados}}", j))
