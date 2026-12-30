@@ -9,6 +9,11 @@ on:
       codigo:
         description: "Cole aqui o endereço inteiro (ou só o código) da página que abriu depois de autorizar o app no RD"
         required: true
+      conta:
+        description: "De qual conta do RD Station é essa autorização"
+        type: choice
+        options: [SISPRO, CTD]
+        default: SISPRO
 
 permissions:
   contents: write
@@ -22,6 +27,7 @@ jobs:
           RD_CLIENT_ID: ${{ secrets.RD_CLIENT_ID }}
           RD_CLIENT_SECRET: ${{ secrets.RD_CLIENT_SECRET }}
           CODIGO: ${{ inputs.codigo }}
+          CONTA: ${{ inputs.conta }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
@@ -40,8 +46,9 @@ jobs:
           printf '%s' "$RD_CLIENT_SECRET" > /tmp/k
           enc=$(printf '%s' "$rt" | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:/tmp/k -a -A)
           rm -f /tmp/k
-          # grava inicial/rd_token.enc pela API do GitHub (o commit sai assinado pelo próprio robô)
-          api="https://api.github.com/repos/$GITHUB_REPOSITORY/contents/inicial/rd_token.enc"
+          arq=rd_token.enc; [ "$CONTA" = CTD ] && arq=rd_token_ctd.enc
+          # grava o token pela API do GitHub (o commit sai assinado pelo próprio robô)
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/contents/inicial/$arq"
           sha=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" "$api?ref=main" | jq -r '.sha // empty')
           payload=$(jq -n --arg c "$(printf '%s\n' "$enc" | base64 -w0)" --arg s "$sha" \
             '{message:"RD Station conectado (token criptografado)", content:$c, branch:"main"} + (if $s=="" then {} else {sha:$s} end)')

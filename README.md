@@ -36,3 +36,17 @@ Para revogar o acesso, basta excluir a chave no Google Cloud ou remover o usuár
   `npx staticrypt --share https://avalfonso.github.io/painel-inbound-sispro/ -p SENHA --salt SALT -c false`.
 - **Primeira publicação:** enquanto nenhuma API responder, o workflow usa `inicial/dados.enc` (um retrato dos
   dados de 08/12/2026, criptografado com a senha do painel). Depois que as credenciais entram, essa pasta pode ser apagada.
+
+## Indicadores do Marketing (SISPRO e CTD)
+
+Segunda página, em `/indicadores/`, com senha própria. O link é compartilhado **sem** a chave: quem abre digita a senha.
+`scripts/indicadores.py` lê as três fontes das duas empresas e monta `indicadores/pagina.html`; o StatiCrypt tranca.
+A página traz dados pessoais de leads. As fichas ficam guardadas entre as rodadas só em arquivo criptografado com a mesma senha.
+
+| Segredo | O que é |
+|---|---|
+| `INDICADORES_SENHA` | Senha da página. Trocar corta o acesso de quem tinha a anterior. |
+| `METAS_OPORTUNIDADES` | Meta mensal de oportunidades, no formato `SISPRO=00;CTD=00`. |
+
+Para a CTD entrar: a conta de serviço do Google como leitora na conta CTD do Google Ads, a conta de anúncios da CTD atribuída
+ao usuário do sistema do Meta (leitura) e o app do RD autorizado na conta CTD (workflow *RD Station - conectar*, conta CTD).

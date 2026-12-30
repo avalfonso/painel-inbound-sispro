@@ -4,3 +4,4 @@ site/
 node_modules/
 .staticrypt.json
 __pycache__/
+guarda/

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -88,6 +88,65 @@ jobs:
           rm -rf data build
           touch site/.nojekyll
           printf 'User-agent: *\nDisallow: /\n' > site/robots.txt
+
+      # ---- Indicadores do Marketing (SISPRO e CTD), em /indicadores/, com senha própria ----
+      # Se algo falhar aqui, o painel acima sai igual e a última versão de /indicadores/ é mantida.
+      - name: Indicadores - fichas da rodada anterior (criptografadas)
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: guarda
+          key: indicadores-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: indicadores-
+
+      - name: Indicadores - ler, montar e trancar
+        id: indicadores
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          INDICADORES_SENHA: ${{ secrets.INDICADORES_SENHA }}
+          METAS_OPORTUNIDADES: ${{ secrets.METAS_OPORTUNIDADES }}
+          GOOGLE_ADS_SA_JSON: ${{ secrets.GOOGLE_ADS_SA_JSON }}
+          GOOGLE_ADS_LOGIN_CUSTOMER_ID: ${{ secrets.GOOGLE_ADS_LOGIN_CUSTOMER_ID }}
+          GOOGLE_ADS_CUSTOMER_ID: ${{ vars.GOOGLE_ADS_CUSTOMER_ID }}
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          META_AD_ACCOUNT_ID: ${{ vars.META_AD_ACCOUNT_ID }}
+          RD_CLIENT_ID: ${{ secrets.RD_CLIENT_ID }}
+          RD_CLIENT_SECRET: ${{ secrets.RD_CLIENT_SECRET }}
+          RD_REFRESH_TOKEN: ${{ secrets.RD_REFRESH_TOKEN }}
+          RD_REFRESH_TOKEN_CTD: ${{ secrets.RD_REFRESH_TOKEN_CTD }}
+        run: |
+          test -n "$INDICADORES_SENHA" || { echo "INDICADORES_SENHA ainda não cadastrada"; exit 1; }
+          mkdir -p aberto trancado
+          trap 'rm -rf aberto' EXIT
+          python scripts/indicadores.py aberto/index.html
+          npx -y staticrypt@3.5.4 aberto/index.html -d trancado -c false --short \
+            -p "$INDICADORES_SENHA" --salt 8c1f4e0b7a2d95e36fb0c4187d29ae53 --remember 30 \
+            --template-title "Indicadores do Marketing" \
+            --template-instructions "Acesso restrito. Digite a senha que você recebeu." \
+            --template-placeholder "Senha" --template-button "Abrir" \
+            --template-remember "Lembrar neste aparelho por 30 dias" \
+            --template-error "Senha incorreta" \
+            --template-color-primary "#243469" --template-color-secondary "#f5f7fb"
+          python scripts/tela_entrada.py trancado/index.html
+          grep -q staticrypt trancado/index.html && ! grep -q 'data-draw' trancado/index.html || { echo "a página não saiu trancada"; exit 1; }
+          mkdir -p site/indicadores && mv trancado/index.html site/indicadores/index.html
+
+      - name: Indicadores - manter a versão anterior se falhou
+        if: steps.indicadores.outcome != 'success'
+        continue-on-error: true
+        run: |
+          mkdir -p site/indicadores
+          curl -fsSL "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/indicadores/" -o site/indicadores/index.html \
+            && grep -q staticrypt site/indicadores/index.html || rm -rf site/indicadores
+
+      - name: Indicadores - guardar as fichas (criptografadas)
+        if: steps.indicadores.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: guarda
+          key: indicadores-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-pages-artifact@v3
         with:
