@@ -1,0 +1,29 @@
+/* Tela de senha: a foto cobre a tela e o cartão fica logo abaixo do logo do Grupo, em qualquer proporção. */
+@font-face{font-family:Quicksand;src:url({{ativo:quicksand.woff2}}) format("woff2");font-weight:300 700}
+@font-face{font-family:"Open Sans";src:url({{ativo:open-sans.woff2}}) format("woff2");font-weight:300 800}
+:root{--w:max(100vw,177.78vh);--h:max(100vh,56.25vw)}
+html.staticrypt-html,body.staticrypt-body{height:100%;background:#040e43}
+body.staticrypt-body .staticrypt-content{position:relative;overflow:auto;height:100%;margin:0;background:#040e43 url({{ativo:fundo-entrada.jpg}}) center/var(--w) var(--h) no-repeat;font-family:"Open Sans",sans-serif}
+body .staticrypt-page{position:absolute;left:calc(50vw + var(--w)*.23);top:calc(50vh - var(--h)*.145);transform:translateX(-50%);width:min(380px,92vw);padding:0 0 24px;margin:0}
+body .staticrypt-form{max-width:none;margin:0;padding:26px 28px 24px;border-radius:18px;background:rgba(255,255,255,.97);box-shadow:0 18px 50px rgba(0,4,40,.5);color:#121e52}
+.staticrypt-instructions{margin:0!important}
+.staticrypt-title{margin:0 0 6px;font:700 23px/1.2 Quicksand,sans-serif;color:#0b1d66}
+.staticrypt-instructions p:last-child{margin:0;font-size:14px;line-height:1.45;color:#46507a}
+.staticrypt-hr{margin:16px 0!important;border-top-color:#dde2f2!important}
+body .staticrypt-password-container{background:#eef1fa;border:1px solid #c5cdea;border-radius:11px;margin-bottom:14px}
+body .staticrypt-password-container:focus-within{border-color:#123a9e;box-shadow:0 0 0 3px rgba(18,58,158,.22)}
+body .staticrypt-form input[type=password],body .staticrypt-form input[type=text]{font:600 16px "Open Sans",sans-serif;color:#121e52;padding:13px 44px 13px 14px}
+label.staticrypt-remember{font-size:13px;color:#46507a;text-align:left;margin-bottom:16px!important;cursor:pointer}
+.staticrypt-remember input[type=checkbox]{transform:none!important;width:18px;height:18px;margin:0 10px 0 0!important;accent-color:#0b2a86;flex:none}
+body .staticrypt-form .staticrypt-decrypt-button{background:#0b2a86;border-radius:11px;padding:14px;font:700 16px Quicksand,sans-serif;text-transform:none;transition:background .15s}
+body .staticrypt-form .staticrypt-decrypt-button:hover,body .staticrypt-form .staticrypt-decrypt-button:active,body .staticrypt-form .staticrypt-decrypt-button:focus{background:#123a9e;filter:none}
+body .staticrypt-form .staticrypt-decrypt-button:focus-visible{outline:3px solid #F58634;outline-offset:3px}
+.staticrypt-spinner{border-color:#fff!important;border-right-color:transparent!important}
+/* celular em pé: a foto fica em cima, com o logo centralizado, e o cartão embaixo */
+@media(max-aspect-ratio:1/1){
+:root{--h:max(56vh,440px,104vw);--w:calc(var(--h)*1.7778)}
+body.staticrypt-body .staticrypt-content{background:linear-gradient(transparent calc(var(--h)*.62),#040e43 calc(var(--h)*.98)),#040e43 url({{ativo:fundo-entrada.jpg}}) calc(50vw - var(--w)*.73) 0/var(--w) var(--h) no-repeat}
+body .staticrypt-page{left:50vw;top:calc(var(--h)*.37)}
+}
+/* janela baixa: o cartão sobe para caber */
+@media(min-aspect-ratio:1/1) and (max-height:640px){body .staticrypt-page{top:auto;bottom:8px}}

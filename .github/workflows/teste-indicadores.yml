@@ -20,6 +20,18 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -q -r requirements.txt
+      - name: Acessos - cada fonte responde?
+        timeout-minutes: 10
+        env:
+          RD_LIMITE_FICHAS: "40"
+          GOOGLE_ADS_SA_JSON: ${{ secrets.GOOGLE_ADS_SA_JSON }}
+          GOOGLE_ADS_LOGIN_CUSTOMER_ID: ${{ secrets.GOOGLE_ADS_LOGIN_CUSTOMER_ID }}
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          RD_CLIENT_ID: ${{ secrets.RD_CLIENT_ID }}
+          RD_CLIENT_SECRET: ${{ secrets.RD_CLIENT_SECRET }}
+          RD_REFRESH_TOKEN: ${{ secrets.RD_REFRESH_TOKEN }}
+          RD_REFRESH_TOKEN_CTD: ${{ secrets.RD_REFRESH_TOKEN_CTD }}
+        run: python scripts/indicadores.py "$RUNNER_TEMP/teste.html" && rm -rf "$RUNNER_TEMP/teste.html" guarda
       - name: Indicadores - ler, montar e trancar
         id: indicadores
         timeout-minutes: 20
@@ -44,10 +56,11 @@ jobs:
           npx -y staticrypt@3.5.4 aberto/index.html -d trancado -c false --short \
             -p "$INDICADORES_SENHA" --salt 8c1f4e0b7a2d95e36fb0c4187d29ae53 --remember 30 \
             --template-title "Indicadores do Marketing" \
-            --template-instructions "Acesso restrito ao Grupo SISPRO. Digite a senha que você recebeu." \
+            --template-instructions "Acesso restrito. Digite a senha que você recebeu." \
             --template-placeholder "Senha" --template-button "Abrir" \
             --template-remember "Lembrar neste aparelho por 30 dias" \
             --template-error "Senha incorreta" \
             --template-color-primary "#243469" --template-color-secondary "#f5f7fb"
+          python scripts/tela_entrada.py trancado/index.html
           grep -q staticrypt trancado/index.html && ! grep -q 'data-draw' trancado/index.html || { echo "a página não saiu trancada"; exit 1; }
           mkdir -p site/indicadores && mv trancado/index.html site/indicadores/index.html
