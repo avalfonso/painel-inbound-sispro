@@ -45,7 +45,7 @@ A página traz dados pessoais de leads. As fichas ficam guardadas entre as rodad
 
 | Segredo | O que é |
 |---|---|
-| `INDICADORES_SENHA` | Senha da página (16 caracteres ou mais). Trocar corta o acesso de quem tinha a anterior. |
+| `INDICADORES_SENHA` | Senha da página. Trocar corta o acesso de quem tinha a anterior. |
 | `METAS_OPORTUNIDADES` | Meta mensal de oportunidades, no formato `SISPRO=00;CTD=00`. |
 
 Para a CTD entrar: a conta de serviço do Google como leitora na conta CTD do Google Ads, a conta de anúncios da CTD atribuída

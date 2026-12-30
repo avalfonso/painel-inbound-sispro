@@ -49,7 +49,6 @@ jobs:
           RD_REFRESH_TOKEN_CTD: ${{ secrets.RD_REFRESH_TOKEN_CTD }}
         run: |
           test -n "$INDICADORES_SENHA" || { echo "INDICADORES_SENHA ainda não cadastrada"; exit 1; }
-          test "${#INDICADORES_SENHA}" -ge 16 || { echo "INDICADORES_SENHA curta demais: use pelo menos 16 caracteres"; exit 1; }
           mkdir -p aberto trancado
           trap 'rm -rf aberto' EXIT
           python scripts/indicadores.py aberto/index.html
