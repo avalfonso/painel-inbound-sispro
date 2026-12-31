@@ -19,9 +19,11 @@ env = lambda n: (os.environ.get(n) or "").strip()
 EMPRESAS = {
     "s": {"nome": "SISPRO", "google": env("GOOGLE_ADS_CUSTOMER_ID") or "9362103186",
           "meta": env("META_AD_ACCOUNT_ID") or "1766040697002047", "rd_base": "213314", "rd_opp": "213318",
+          "rd_qual": "213316", "ga": "340250197",
           "rd_desde": "2026-10-01", "rd_token": "rd_token.enc", "rd_env": "RD_REFRESH_TOKEN"},
     "c": {"nome": "CTD", "google": env("GOOGLE_ADS_CUSTOMER_ID_CTD") or "5247295482",
           "meta": env("META_AD_ACCOUNT_ID_CTD") or "834272511915383", "rd_base": "1380936", "rd_opp": "1380940",
+          "rd_qual": "1380938", "ga": "546043159",
           "rd_desde": "", "rd_token": "rd_token_ctd.enc", "rd_env": "RD_REFRESH_TOKEN_CTD"},
 }
 
@@ -190,7 +192,117 @@ def enxuga(ev):
             "event_timestamp": ev.get("event_timestamp"), "payload": p}
 
 
-def rd(emp, conta, hist, guardado, limite):
+# ---------- Funil do RD (visitantes, leads, qualificados, oportunidades) ----------
+# O plano do RD não libera o funil pronto pela API. Os meses fechados foram copiados da tela do RD (segredo
+# FUNIL_HISTORICO). Dali em diante o robô conta: visitantes no Google Analytics (a mesma fonte que o RD usa) e o
+# resto no próprio RD, guardando quem passou por cada etapa, porque o RD não informa a data da qualificação.
+def funil_historico(emp):
+    h = json.loads(env("FUNIL_HISTORICO") or "{}")
+    if not h:
+        return {}, "", {}
+    a, m = map(int, h["de"].split("-"))
+    meses = {f"{a + (m - 1 + i) // 12}-{(m - 1 + i) % 12 + 1:02d}": v for i, v in enumerate(h[emp["nome"]])}
+    return meses, h["ate"], {h["ate"][:7]: h["dias"][emp["nome"]]}
+
+
+def visitantes(emp, periodos):
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2 import service_account
+    s = AuthorizedSession(service_account.Credentials.from_service_account_info(
+        json.loads(env("GOOGLE_ADS_SA_JSON")), scopes=["https://www.googleapis.com/auth/analytics.readonly"]))
+    out = {}
+    for k, (a, b) in periodos.items():
+        r = s.post(f"https://analyticsdata.googleapis.com/v1beta/properties/{emp['ga']}:runReport", timeout=60,
+                   json={"dateRanges": [{"startDate": str(a), "endDate": str(b)}], "metrics": [{"name": "activeUsers"}]})
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        l = r.json().get("rows") or []
+        out[k] = int(l[0]["metricValues"][0]["value"]) if l else 0
+    return out
+
+
+def funil(emp, conta, base, fichas, api, eventos, st):
+    meses, ate, curva = funil_historico(emp)
+    novo = not st.get("q")
+    for k in ("l", "q", "o", "m"):
+        st.setdefault(k, {})
+    atual, lim = str(HOJE)[:7], str(menos_meses(MES, 2))[:7]
+    dia = lambda e: (e.get("event_timestamp") or "")[:10]
+
+    # leads: quem converteu no mês, no primeiro dia em que isso aconteceu
+    def lead(u, d):
+        if d[:7] >= lim:
+            m = st["l"].setdefault(d[:7], {})
+            m[u] = min(m.get(u, d), d)
+    for c in base:
+        lead(c["uuid"], (c["last_conversion_date"] or "")[:10])
+    for u, g in fichas.items():
+        for e in g["conversoes"]:
+            lead(u, dia(e))
+
+    # oportunidades: a data vem do próprio RD
+    for c in api.contatos(emp["rd_opp"], "", 40):
+        g = st["o"].get(c["uuid"])
+        if not g or g["lc"] != c["last_conversion_date"]:
+            d = {dia(e) for e in eventos(c["uuid"], "OPPORTUNITY")} | set(g["d"] if g else [])
+            st["o"][c["uuid"]] = {"lc": c["last_conversion_date"], "d": sorted(x for x in d if x)[-12:]}
+    for u, g in fichas.items():
+        d = {dia(e) for e in g["oportunidades"] if dia(e)}
+        if d:
+            o = st["o"].setdefault(u, {"lc": None, "d": []})
+            o["d"] = sorted(d | set(o["d"]))[-12:]
+
+    # qualificados: vale o dia em que o robô viu o contato entrar na etapa
+    for c in api.contatos(emp["rd_qual"], "", 80):
+        if c["uuid"] not in st["q"]:
+            lc = (c["last_conversion_date"] or "")[:10]
+            st["q"][c["uuid"]] = str(HOJE) if not novo else lc if not ate and lc[:7] == atual else ""
+
+    def dias(k, m):
+        if k == "l":
+            return list(st["l"].get(m, {}).values())
+        if k == "q":
+            return [d for d in st["q"].values() if d[:7] == m]
+        return [min(x) for x in ([d for d in g["d"] if d[:7] == m] for g in st["o"].values()) if x]
+
+    def conta_mes(m, dia_ate=31):
+        out = []
+        for i, k in enumerate("lqo"):
+            if m in meses:
+                n = curva[m][i][min(dia_ate, int(ate[8:])) - 1] if m in curva and dia_ate < 31 else meses[m][i + 1]
+                n += sum(ate < d and int(d[8:]) <= dia_ate for d in dias(k, m)) if m == ate[:7] else 0
+            else:
+                n = sum(int(d[8:]) <= dia_ate for d in dias(k, m))
+            out.append(n)
+        return out
+
+    ant = str(MES_ANT)[:7]
+    fim_ant = calendar.monthrange(MES_ANT.year, MES_ANT.month)[1]
+    corte = HOJE.day if HOJE.day < fim_ant else 31
+    # meses que o robô viu fechar: grava o total, para não depender das listas depois
+    aberto = [m for m in {*st["l"], ate[:7], atual} if m and m >= ate[:7] and lim <= m <= atual]
+    per = {"agora": (MES, HOJE), "antes": (MES_ANT, MES_ANT.replace(day=min(HOJE.day, fim_ant)))}
+    for m in aberto:
+        a = datetime.date.fromisoformat(m + "-01")
+        if m != atual:
+            per[m] = (a, a.replace(day=calendar.monthrange(a.year, a.month)[1]))
+    try:
+        vis = visitantes(emp, per)
+    except Exception as e:
+        print(f"{emp['nome']} visitantes: falhou ({type(e).__name__}{' ' + str(e) if isinstance(e, RuntimeError) else ''})")
+        vis = {k: (st["m"].get(k) or [None])[0] for k in per}
+        vis["agora"] = (st["m"].get(atual) or [None])[0]
+    if corte == 31 and ant in meses and vis["antes"]:
+        print(f"{emp['nome']} visitantes do mês anterior batem com o RD: {abs(vis['antes'] / meses[ant][0] - 1) < .05}")
+    for m in aberto:
+        st["m"][m] = [vis["agora"] if m == atual else vis[m]] + conta_mes(m)
+    st["l"] = {m: v for m, v in st["l"].items() if m >= lim}
+    tudo = {**meses, **{m: v for m, v in st["m"].items() if m >= ate[:7]}}
+    conta["fun"] = {"meses": tudo, "atual": atual, "antes": [vis["antes"]] + conta_mes(ant, corte)}
+    print(f"{emp['nome']} funil: ok")
+
+
+def rd(emp, conta, hist, guardado, limite, passos):
     api = RD(emp)
     pags = lambda a: api.ler("analytics/conversions", start_date=str(a), end_date=str(HOJE))
     lista = lambda r: r if isinstance(r, list) else r.get("events", [])
@@ -245,6 +357,10 @@ def rd(emp, conta, hist, guardado, limite):
     for u in [u for u in guardado if u not in vivos]:
         del guardado[u]
     conta["fichas"] = {u: {k: g[k] for k in ("ficha", "funil", "conversoes", "oportunidades")} for u, g in guardado.items()}
+    try:
+        funil(emp, conta, base, conta["fichas"], api, eventos, passos)
+    except Exception as e:
+        print(f"{emp['nome']} funil: falhou ({type(e).__name__}{' ' + str(e) if isinstance(e, RuntimeError) else ''})")
     print(f"{emp['nome']} RD: ok, {api.usadas} leituras, faltam {max(0, len(leads) - len(guardado))} fichas")
 
 
@@ -338,6 +454,17 @@ def main(saida):
     arq = os.path.join(RAIZ, "guarda", "fichas.enc")
     guarda = ler_guarda(arq)
     limite = int(env("RD_LIMITE_FICHAS") or 800)
+    arq_funil = os.path.join(RAIZ, "guarda", "funil.enc")
+    passos = ler_guarda(arq_funil)
+    if not passos and env("FUNIL_COPIA"):   # se o GitHub descartou a guarda, usa a cópia trancada que fica no site
+        try:
+            r = requests.get(env("FUNIL_COPIA"), timeout=60)
+            if r.status_code == 200:
+                os.makedirs(os.path.dirname(arq_funil), exist_ok=True)
+                open(arq_funil, "wb").write(r.content)
+                passos = ler_guarda(arq_funil)
+        except Exception as e:
+            print(f"cópia do funil: {type(e).__name__}")
 
     def tenta(rotulo, f, *a):
         try:
@@ -350,7 +477,7 @@ def main(saida):
     fios = []
     for k, e in EMPRESAS.items():
         g = guarda.setdefault(k, {})
-        fios.append(threading.Thread(target=tenta, args=(f"{e['nome']} RD", rd, e, contas[k], hist, g, limite)))
+        fios.append(threading.Thread(target=tenta, args=(f"{e['nome']} RD", rd, e, contas[k], hist, g, limite, passos.setdefault(k, {}))))
     for f in fios:
         f.start()
     for e in EMPRESAS.values():
@@ -367,9 +494,11 @@ def main(saida):
         if f"{e['nome']} Meta" in ok:
             contas[k].update(resumo_meta(hist["campanhas"], e["nome"]))
     dados = {"lido": AGORA.strftime("%d/%m às %Hh%M"), "metas": metas(), "hist": hist, "contas": contas,
+             "fun": {e["nome"]: contas[k].pop("fun", None) for k, e in EMPRESAS.items()},
              "google": resumo_google(hist["campanhas"]), "falhas": sorted({f"{e['nome']} {f}" for e in EMPRESAS.values() for f in ("Google", "Meta", "RD")} - ok)}
     try:
         gravar_guarda(arq, guarda)
+        gravar_guarda(arq_funil, passos)
     except Exception:
         print("não deu para guardar as fichas; a próxima rodada busca de novo")
     with open(saida, "w", encoding="utf-8") as f:

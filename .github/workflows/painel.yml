@@ -4,6 +4,7 @@ on:
   schedule:
     # Seg a sex, a cada 30 min, 8h00 a 17h30 de Brasília (UTC-3, sem horário de verão)
     - cron: "7,37 11-20 * * 1-5"
+    - cron: "35 2 1 * *"   # 23h35 do último dia do mês: fecha o funil do mês
   workflow_dispatch:
 
 permissions:
@@ -106,6 +107,7 @@ jobs:
         env:
           INDICADORES_SENHA: ${{ secrets.INDICADORES_SENHA }}
           METAS_OPORTUNIDADES: ${{ secrets.METAS_OPORTUNIDADES }}
+          FUNIL_HISTORICO: ${{ secrets.FUNIL_HISTORICO }}
           GOOGLE_ADS_SA_JSON: ${{ secrets.GOOGLE_ADS_SA_JSON }}
           GOOGLE_ADS_LOGIN_CUSTOMER_ID: ${{ secrets.GOOGLE_ADS_LOGIN_CUSTOMER_ID }}
           GOOGLE_ADS_CUSTOMER_ID: ${{ vars.GOOGLE_ADS_CUSTOMER_ID }}
@@ -117,6 +119,7 @@ jobs:
           RD_REFRESH_TOKEN_CTD: ${{ secrets.RD_REFRESH_TOKEN_CTD }}
         run: |
           test -n "$INDICADORES_SENHA" || { echo "INDICADORES_SENHA ainda não cadastrada"; exit 1; }
+          export FUNIL_COPIA="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/indicadores/funil.enc"
           mkdir -p aberto trancado
           trap 'rm -rf aberto' EXIT
           python scripts/indicadores.py aberto/index.html
@@ -131,6 +134,7 @@ jobs:
           python scripts/tela_entrada.py trancado/index.html
           grep -q staticrypt trancado/index.html && ! grep -q 'data-draw' trancado/index.html || { echo "a página não saiu trancada"; exit 1; }
           mkdir -p site/indicadores && mv trancado/index.html site/indicadores/index.html
+          if [ -f guarda/funil.enc ]; then cp guarda/funil.enc site/indicadores/funil.enc; fi
 
       - name: Indicadores - manter a versão anterior se falhou
         if: steps.indicadores.outcome != 'success'
@@ -139,6 +143,7 @@ jobs:
           mkdir -p site/indicadores
           curl -fsSL "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/indicadores/" -o site/indicadores/index.html \
             && grep -q staticrypt site/indicadores/index.html || rm -rf site/indicadores
+          if [ -d site/indicadores ]; then curl -fsSL "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/indicadores/funil.enc" -o site/indicadores/funil.enc || true; fi
 
       - name: Indicadores - guardar as fichas (criptografadas)
         if: steps.indicadores.outcome == 'success'

@@ -5,7 +5,7 @@
   const vazio = st => ({ status: st, data: [] });
   const bruto = id => {
     const s = id.slice(-1), base = id.slice(0, -2), c = D.contas[s];
-    if (id === 'google' || id === 'hist') return { pronto: D[id] };
+    if (id === 'google' || id === 'hist' || id === 'fun') return { pronto: D[id] };
     if (!c) return {};
     if (base === 'pags') return { answer: c.pags && c.pags[params.per === 'd30' ? 'd30' : 'mes'] };
     if (base === 'leads' || base === 'opp') return { answer: c[base] };

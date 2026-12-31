@@ -50,3 +50,6 @@ A página traz dados pessoais de leads. As fichas ficam guardadas entre as rodad
 
 Para a CTD entrar: a conta de serviço do Google como leitora na conta CTD do Google Ads, a conta de anúncios da CTD atribuída
 ao usuário do sistema do Meta (leitura) e o app do RD autorizado na conta CTD (workflow *RD Station - conectar*, conta CTD).
+
+### Funil do RD em /indicadores/
+O plano do RD não libera o funil pela API. Meses até dez/2026 vêm do segredo `FUNIL_HISTORICO` (copiado da tela do RD). Depois disso: visitantes do Google Analytics (`activeUsers`, conta de serviço como Leitor nas duas propriedades) e leads, qualificados e oportunidades contados pelo robô, com a memória em `guarda/funil.enc` (cópia trancada em `/indicadores/funil.enc`).
